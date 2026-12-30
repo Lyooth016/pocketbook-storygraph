@@ -14,6 +14,7 @@ add_library(storygraph_core
     src/model.c
     src/storage.c
     src/storygraph.c
+    src/view.c
 )
 target_include_directories(storygraph_core PUBLIC "${CMAKE_SOURCE_DIR}/src")
 target_compile_options(storygraph_core PRIVATE -Wall -Wextra -Wpedantic)
@@ -48,4 +49,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
             "${CMAKE_SOURCE_DIR}/tests/fixtures/storygraph-export.csv"
             "${CMAKE_CURRENT_BINARY_DIR}/test-library.csv"
     )
+    add_executable(storygraph-view-tests tests/test_view.c)
+    target_link_libraries(storygraph-view-tests PRIVATE storygraph_core)
+    target_compile_options(storygraph-view-tests PRIVATE -Wall -Wextra -Wpedantic)
+    add_test(NAME storygraph-view-tests COMMAND storygraph-view-tests)
 endif()

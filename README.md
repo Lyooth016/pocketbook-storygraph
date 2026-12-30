@@ -15,6 +15,7 @@ A native C/InkView reading tracker for PocketBook, designed for the **PocketBook
 - Match existing books by ISBN/UID, then by normalized title and author.
 - Preserve newer on-device status, progress, rating, and reading dates when re-importing.
 - Track status, percentage progress, and whole-star ratings locally.
+- Search titles, authors, and ISBN/UID values, with five sorting orders.
 - Add books manually by title and author.
 - Export a Goodreads-format CSV for StoryGraph's official bulk-import page.
 - Export a separate full backup containing local percentage progress.
@@ -39,7 +40,7 @@ The importer requires the StoryGraph `Title`, `Authors`, and `Read Status` heade
 - Use **-5%** and **+5%** to adjust local progress.
 - Use **Status** to cycle through to-read, currently-reading, read, and did-not-finish.
 - Use **Rating** to cycle from 0 to 5 stars.
-- Hardware keys: Up/Down or Prev/Next navigates; OK opens a book or changes its status; Left/Right or Minus/Plus adjusts progress; Back returns.
+- Hardware keys: Up/Down or Prev/Next navigates; OK opens a book or changes its status; Left/Right or Minus/Plus adjusts progress; Menu opens sorting; Back returns.
 
 Data is saved atomically to:
 
@@ -47,7 +48,20 @@ Data is saved atomically to:
 /mnt/ext1/system/config/pocketbook-storygraph/library.csv
 ```
 
-### 3. Export back to StoryGraph
+### 3. Search and sort
+
+- **Search** opens a keyboard for a case-insensitive substring search across title, author, and ISBN/UID.
+- Clear the search text and confirm to restore the full library.
+- **Sort**, or the hardware **Menu** key, offers:
+  1. **Latest added** (the default)
+  2. **First added**
+  3. **Title A-Z**
+  4. **Rating best to worst**
+  5. **Rating worst to best**
+- Blank or invalid dates appear last in both date orders. Ties are broken by title, then author.
+- The selection stays on the same book when the view changes. Rating changes are re-sorted when you return to the library.
+
+### 4. Export back to StoryGraph
 
 1. Open **Export** and choose a destination folder.
 2. The app writes two files, replacing earlier files with the same names:
@@ -68,7 +82,7 @@ Test the round trip with `tests/fixtures/storygraph-export.csv` before using a p
 ./pb test
 ```
 
-The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, ISBN checksums, ASIN/UID rejection, local-progress preservation, backup round trips, and atomic storage.
+The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, ISBN checksums, ASIN/UID rejection, local-progress preservation, backup round trips, atomic storage, case-insensitive search, and all five sort orders.
 
 ### InkView header check
 
@@ -137,9 +151,10 @@ CLI=build-host/pocketbook-storygraph-cli
 4. Import the fixture and verify all three valid rows appear; the blank-title row is skipped.
 5. Change progress, status, and rating; close and reopen to verify persistence.
 6. Import the same fixture again and confirm newer local values are preserved.
-7. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress survives.
-8. Test touch and hardware Back/Home behavior.
-9. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview.
+7. Search by title, author, and ISBN; clear the search and try every sort order, confirming that each selected row opens the correct book.
+8. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress survives.
+9. Test touch and hardware Back/Home/Menu behavior.
+10. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview.
 
 If the binary does not launch, delete it and use a build linked against the exact staged `U710_6.11.2124` firmware libraries. Do not replace firmware files.
 

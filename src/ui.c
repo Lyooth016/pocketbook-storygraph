@@ -5,6 +5,7 @@
 #include "model.h"
 #include "storage.h"
 #include "storygraph.h"
+#include "view.h"
 
 #include <inkview.h>
 
@@ -45,6 +46,8 @@ typedef enum {
 } AddStage;
 
 static Library library;
+static LibraryView view;
+static ViewSortMode sort_mode;
 static Screen screen;
 static size_t selected_book;
 static size_t top_book;
@@ -62,6 +65,8 @@ static int csv_name_count;
 static imenu csv_menu[UI_MAX_CSV_FILES + 1];
 static char keyboard_buffer[512];
 static char new_title[UI_NAME_MAX];
+static char search_query[UI_NAME_MAX];
+static imenu sort_menu[VIEW_SORT_COUNT + 1];
 static AddStage add_stage;
 
 static const char storage_path[] = CONFIGPATH "/pocketbook-storygraph/library.csv";
@@ -110,10 +115,10 @@ static UiRect main_button_rect(int index)
     int width = ScreenWidth();
     int height = ScreenHeight();
     int margin = width / 16;
-    int gap = 12;
+    int gap = 8;
     int available = width - 2 * margin;
     UiRect rect;
-    rect.w = (available - 2 * gap) / 3;
+    rect.w = (available - 4 * gap) / 5;
     rect.h = 64;
     rect.x = margin + index * (rect.w + gap);
     rect.y = height - 16 - rect.h;
@@ -162,6 +167,18 @@ static int visible_rows(void)
     return rows;
 }
 
+static int selected_position(size_t *position)
+{
+    size_t index;
+    for (index = 0; index < view.count; ++index) {
+        if (view.indices[index] == selected_book) {
+            *position = index;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void draw_library(void)
 {
     int width = ScreenWidth();
@@ -169,22 +186,28 @@ static void draw_library(void)
     int visible = visible_rows();
     int row;
     size_t max_top;
-    static const char *const labels[] = {"Import", "Export", "Add"};
+    size_t position;
+    static const char *const labels[] = {"Search", "Sort", "Import", "Export", "Add"};
 
-    if (library.count == 0) {
+    if (library_view_rebuild(&view, &library, sort_mode, search_query) != 0) {
+        show_error("Out of memory while building the library view");
+        return;
+    }
+    if (view.count == 0) {
         selected_book = 0;
         top_book = 0;
     } else {
-        if (selected_book >= library.count) {
-            selected_book = library.count - 1;
+        if (!selected_position(&position)) {
+            selected_book = view.indices[0];
+            position = 0;
         }
-        if (selected_book < top_book) {
-            top_book = selected_book;
+        if (position < top_book) {
+            top_book = position;
         }
-        if (selected_book >= top_book + (size_t)visible) {
-            top_book = selected_book - (size_t)visible + 1;
+        if (position >= top_book + (size_t)visible) {
+            top_book = position - (size_t)visible + 1;
         }
-        max_top = library.count > (size_t)visible ? library.count - (size_t)visible : 0;
+        max_top = view.count > (size_t)visible ? view.count - (size_t)visible : 0;
         if (top_book > max_top) {
             top_book = max_top;
         }
@@ -192,10 +215,18 @@ static void draw_library(void)
 
     ClearScreen();
     SetFont(title_font, BLACK);
-    DrawTextRect(margin, 14, width - 2 * margin, 46, "StoryGraph", ALIGN_LEFT | VALIGN_MIDDLE);
+    if (search_query[0] == '\0') {
+        DrawTextRect(margin, 14, width - 2 * margin, 46, "StoryGraph", ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    } else {
+        snprintf(dialog_text, sizeof(dialog_text), "Search: %s", search_query);
+        DrawTextRect(margin, 14, width - 2 * margin, 46, dialog_text, ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    }
     SetFont(small_font, DGRAY);
-    snprintf(dialog_text, sizeof(dialog_text), "%lu books - offline CSV mode", (unsigned long)library.count);
-    DrawTextRect(margin, 60, width - 2 * margin, 24, dialog_text, ALIGN_LEFT | VALIGN_MIDDLE);
+    snprintf(dialog_text, sizeof(dialog_text), "%lu of %lu books - %s",
+             (unsigned long)view.count,
+             (unsigned long)library.count,
+             view_sort_label(sort_mode));
+    DrawTextRect(margin, 60, width - 2 * margin, 24, dialog_text, ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
     DrawLine(margin, UI_TITLE_HEIGHT - 4, width - margin, UI_TITLE_HEIGHT - 4, BLACK);
 
     if (library.count == 0) {
@@ -203,9 +234,14 @@ static void draw_library(void)
         DrawTextRect(margin, UI_TITLE_HEIGHT + 40, width - 2 * margin, 190,
                      "Import a StoryGraph CSV or add a book.\n\nReading progress stays on this device.",
                      ALIGN_LEFT | VALIGN_TOP);
+    } else if (view.count == 0) {
+        SetFont(body_font, DGRAY);
+        DrawTextRect(margin, UI_TITLE_HEIGHT + 40, width - 2 * margin, 190,
+                     "No books match your search.\n\nOpen Search and clear the text to show all books.",
+                     ALIGN_LEFT | VALIGN_TOP);
     } else {
-        for (row = 0; row < visible && top_book + (size_t)row < library.count; ++row) {
-            size_t index = top_book + (size_t)row;
+        for (row = 0; row < visible && top_book + (size_t)row < view.count; ++row) {
+            size_t index = view.indices[top_book + (size_t)row];
             const Book *book = &library.books[index];
             int y = UI_TITLE_HEIGHT + row * UI_ROW_HEIGHT;
             int selected = index == selected_book;
@@ -227,7 +263,7 @@ static void draw_library(void)
         }
     }
 
-    for (row = 0; row < 3; ++row) {
+    for (row = 0; row < 5; ++row) {
         draw_button(main_button_rect(row), labels[row]);
     }
     FullUpdate();
@@ -296,24 +332,29 @@ static void draw(void)
 static void move_selection(int delta)
 {
     int visible;
-    if (library.count == 0) {
+    size_t position;
+    if (view.count == 0) {
         return;
+    }
+    if (!selected_position(&position)) {
+        position = 0;
     }
     if (delta < 0) {
         size_t amount = (size_t)(-delta);
-        selected_book = amount > selected_book ? 0 : selected_book - amount;
+        position = amount > position ? 0 : position - amount;
     } else {
-        selected_book += (size_t)delta;
-        if (selected_book >= library.count) {
-            selected_book = library.count - 1;
+        position += (size_t)delta;
+        if (position >= view.count) {
+            position = view.count - 1;
         }
     }
+    selected_book = view.indices[position];
     visible = visible_rows();
-    if (selected_book < top_book) {
-        top_book = selected_book;
+    if (position < top_book) {
+        top_book = position;
     }
-    if (selected_book >= top_book + (size_t)visible) {
-        top_book = selected_book - (size_t)visible + 1;
+    if (position >= top_book + (size_t)visible) {
+        top_book = position - (size_t)visible + 1;
     }
     draw_library();
 }
@@ -342,6 +383,59 @@ static void update_selected(int operation)
     if (save_library() == 0) {
         draw_detail();
     }
+}
+
+static void sort_selected(int index)
+{
+    if (index < 0 || index >= VIEW_SORT_COUNT) {
+        return;
+    }
+    sort_mode = (ViewSortMode)index;
+    top_book = 0;
+    draw_library();
+}
+
+static void start_sort(void)
+{
+    int index;
+    memset(sort_menu, 0, sizeof(sort_menu));
+    for (index = 0; index < VIEW_SORT_COUNT; ++index) {
+        sort_menu[index].type = ITEM_ACTIVE;
+        sort_menu[index].index = (short)index;
+        sort_menu[index].text = (char *)view_sort_label((ViewSortMode)index);
+        sort_menu[index].submenu = NULL;
+    }
+    OpenMenu(sort_menu, (int)sort_mode, 0, 0, sort_selected);
+}
+
+static void search_keyboard(char *text)
+{
+    char *start;
+    char *end;
+    if (text == NULL) {
+        return;
+    }
+    snprintf(search_query, sizeof(search_query), "%s", text);
+    start = search_query;
+    while (isspace((unsigned char)*start)) {
+        ++start;
+    }
+    if (start != search_query) {
+        memmove(search_query, start, strlen(start) + 1);
+    }
+    end = search_query + strlen(search_query);
+    while (end > search_query && isspace((unsigned char)end[-1])) {
+        --end;
+    }
+    *end = '\0';
+    top_book = 0;
+    draw_library();
+}
+
+static void start_search(void)
+{
+    snprintf(keyboard_buffer, sizeof(keyboard_buffer), "%s", search_query);
+    OpenKeyboard("Search title, author, or ISBN", keyboard_buffer, sizeof(keyboard_buffer), KBD_NORMAL, search_keyboard);
 }
 
 static int csv_extension(const char *name)
@@ -533,7 +627,7 @@ static void finish_add_book(const char *authors)
         return;
     }
     selected_book = library.count - 1;
-    top_book = selected_book;
+    top_book = 0;
     screen = SCREEN_LIBRARY;
     draw_library();
     show_message(ICON_INFORMATION, "Book added", new_title);
@@ -566,11 +660,16 @@ static void library_pointer(int x, int y)
 {
     int index;
     int row;
-    for (index = 0; index < 3; ++index) {
+    size_t position;
+    for (index = 0; index < 5; ++index) {
         if (inside(main_button_rect(index), x, y)) {
             if (index == 0) {
-                choose_directory(PICK_IMPORT);
+                start_search();
             } else if (index == 1) {
+                start_sort();
+            } else if (index == 2) {
+                choose_directory(PICK_IMPORT);
+            } else if (index == 3) {
                 choose_directory(PICK_EXPORT);
             } else {
                 start_add_book();
@@ -578,16 +677,16 @@ static void library_pointer(int x, int y)
             return;
         }
     }
-    if (y < UI_TITLE_HEIGHT || y >= ScreenHeight() - UI_TOOLBAR_HEIGHT || library.count == 0) {
+    if (y < UI_TITLE_HEIGHT || y >= ScreenHeight() - UI_TOOLBAR_HEIGHT || view.count == 0) {
         return;
     }
     row = (y - UI_TITLE_HEIGHT) / UI_ROW_HEIGHT;
     if (row >= visible_rows()) {
         return;
     }
-    index = (int)top_book + row;
-    if (index >= 0 && (size_t)index < library.count) {
-        selected_book = (size_t)index;
+    position = top_book + (size_t)row;
+    if (position < view.count) {
+        selected_book = view.indices[position];
         screen = SCREEN_DETAIL;
         draw_detail();
     }
@@ -619,6 +718,9 @@ static int main_handler(int type, int par1, int par2)
         small_font = OpenFont(DEFAULTFONT, 21, 1);
         bold_font = OpenFont(DEFAULTFONTB, 25, 1);
         library_init(&library);
+        library_view_init(&view);
+        sort_mode = VIEW_SORT_LATEST_ADDED;
+        search_query[0] = '\0';
         screen = SCREEN_LIBRARY;
         selected_book = 0;
         top_book = 0;
@@ -654,7 +756,9 @@ static int main_handler(int type, int par1, int par2)
                 move_selection(-1);
             } else if (par1 == IV_KEY_DOWN || par1 == IV_KEY_NEXT) {
                 move_selection(1);
-            } else if (par1 == IV_KEY_OK && library.count > 0) {
+            } else if (par1 == IV_KEY_MENU) {
+                start_sort();
+            } else if (par1 == IV_KEY_OK && view.count > 0) {
                 screen = SCREEN_DETAIL;
                 draw_detail();
             }
@@ -670,6 +774,7 @@ static int main_handler(int type, int par1, int par2)
         break;
 
     case EVT_EXIT:
+        library_view_free(&view);
         library_free(&library);
         if (title_font != NULL) {
             CloseFont(title_font);

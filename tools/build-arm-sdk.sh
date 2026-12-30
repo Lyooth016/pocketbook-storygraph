@@ -30,6 +30,7 @@ mkdir -p "$OUTPUT_DIR"
     "$ROOT/src/model.c" \
     "$ROOT/src/storage.c" \
     "$ROOT/src/storygraph.c" \
+    "$ROOT/src/view.c" \
     -L"$SYSROOT/usr/local/lib" \
     -Wl,--sysroot="$SYSROOT" \
     -Wl,-rpath-link,"$SYSROOT/usr/local/lib" \
