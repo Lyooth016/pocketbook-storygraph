@@ -33,6 +33,7 @@ typedef void (*iv_keyboardhandler)(char *text);
 #define ITEM_HEADER 1
 #define ITEM_ACTIVE 2
 #define KBD_NORMAL 0
+#define KBD_NOSELECT 0x200
 #define PANEL_DISABLED 0
 #define EVT_INIT 21
 #define EVT_EXIT 22
@@ -40,7 +41,9 @@ typedef void (*iv_keyboardhandler)(char *text);
 #define EVT_KEYPRESS 25
 #define EVT_POINTERUP 29
 #define EVT_POINTERDOWN 30
+#define EVT_POINTERMOVE 31
 #define EVT_REPAINT 43
+#define EVT_POINTERDRAG 44
 #define EVT_POINTERCANCEL 45
 #define IV_KEY_POWER 0x01
 #define IV_KEY_OK 0x0a

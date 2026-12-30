@@ -28,6 +28,13 @@
 #define UI_SYNC_HEADER_HEIGHT 150
 #define UI_SYNC_ROW_HEIGHT 104
 #define UI_MAIN_BUTTON_COUNT 6
+#define UI_DETAIL_BUTTON_COUNT 7
+#define UI_REVIEW_BUTTON_COUNT 5
+#define UI_REVIEW_HEADER_HEIGHT 150
+#define UI_REVIEW_TOOLBAR_HEIGHT 280
+#define UI_REVIEW_ROW_HEIGHT 64
+#define UI_REVIEW_MAX 8191
+#define UI_SCROLL_THRESHOLD 24
 
 typedef struct {
     int x;
@@ -39,7 +46,8 @@ typedef struct {
 typedef enum {
     SCREEN_LIBRARY,
     SCREEN_DETAIL,
-    SCREEN_SYNC
+    SCREEN_SYNC,
+    SCREEN_REVIEW
 } Screen;
 
 typedef enum {
@@ -90,10 +98,26 @@ static unsigned char *sync_delete_missing;
 static size_t sync_top;
 static size_t sync_selected;
 static int sync_active;
+static char **review_lines;
+static size_t review_line_count;
+static size_t review_line_capacity;
+static size_t review_selected;
+static size_t review_top;
+static int review_new_line;
+static char review_keyboard_buffer[UI_REVIEW_MAX + 1];
+static int pointer_active;
+static int pointer_dragged;
+static int pointer_start_x;
+static int pointer_start_y;
+static size_t pointer_start_top;
+static Screen pointer_screen;
 
 static const char storage_path[] = CONFIGPATH "/pocketbook-storygraph/library.csv";
 
 static void draw_sync(void);
+static void draw_review(void);
+static void review_editor_free(void);
+static void cancel_review(void);
 
 static int is_blank(const char *text)
 {
@@ -160,26 +184,37 @@ static UiRect main_button_rect(int index)
     return rect;
 }
 
-static UiRect detail_button_rect(int index)
+static UiRect grid_button_rect(int index, int count)
 {
     int width = ScreenWidth();
     int height = ScreenHeight();
     int margin = width / 16;
     int gap = 12;
     int available = width - 2 * margin;
+    int rows = (count + 1) / 2;
     int row = index / 2;
     UiRect rect;
     rect.h = 62;
-    if (index == 4) {
-        row = 2;
+    if (index == count - 1) {
+        row = rows - 1;
         rect.x = margin;
         rect.w = available;
     } else {
         rect.w = (available - gap) / 2;
         rect.x = margin + (index % 2) * (rect.w + gap);
     }
-    rect.y = height - margin - (3 - row) * rect.h - (2 - row) * gap;
+    rect.y = height - margin - (rows - row) * rect.h - (rows - 1 - row) * gap;
     return rect;
+}
+
+static UiRect detail_button_rect(int index)
+{
+    return grid_button_rect(index, UI_DETAIL_BUTTON_COUNT);
+}
+
+static UiRect review_button_rect(int index)
+{
+    return grid_button_rect(index, UI_REVIEW_BUTTON_COUNT);
 }
 
 static void draw_button(UiRect rect, const char *label)
@@ -307,12 +342,12 @@ static void draw_library(void)
 static void draw_detail(void)
 {
     int width = ScreenWidth();
-    int height = ScreenHeight();
     int margin = width / 16;
     int progress;
     int bar_width = width - 2 * margin;
     const Book *book;
-    static const char *const labels[] = {"-5%", "+5%", "Status", "Rating", "Back"};
+    const char *review;
+    static const char *const labels[] = {"-5%", "+5%", "Status", "-0.25", "+0.25", "Review", "Back"};
     int index;
 
     if (selected_book >= library.count) {
@@ -347,11 +382,14 @@ static void draw_detail(void)
     snprintf(dialog_text, sizeof(dialog_text), "Tags: %s",
              book_get(book, BOOK_TAGS)[0] == '\0' ? "-" : book_get(book, BOOK_TAGS));
     DrawTextRect(margin, 392, width - 2 * margin, 64, dialog_text, ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
+    DrawTextRect(margin, 464, width - 2 * margin, 26, "Review:", ALIGN_LEFT | VALIGN_MIDDLE);
+    review = book_get(book, BOOK_REVIEW);
+    DrawTextRect(margin, 494, width - 2 * margin, 180,
+                 review[0] == '\0' ? "-" : review, ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
 
-    for (index = 0; index < 5; ++index) {
+    for (index = 0; index < UI_DETAIL_BUTTON_COUNT; ++index) {
         draw_button(detail_button_rect(index), labels[index]);
     }
-    (void)height;
     FullUpdate();
 }
 
@@ -688,6 +726,8 @@ static void draw(void)
         draw_detail();
     } else if (screen == SCREEN_SYNC) {
         draw_sync();
+    } else if (screen == SCREEN_REVIEW) {
+        draw_review();
     } else {
         draw_library();
     }
@@ -723,11 +763,418 @@ static void move_selection(int delta)
     draw_library();
 }
 
+static char *review_duplicate(const char *text, size_t length)
+{
+    char *copy = malloc(length + 1);
+    if (copy == NULL) {
+        return NULL;
+    }
+    memcpy(copy, text, length);
+    copy[length] = '\0';
+    return copy;
+}
+
+static void review_editor_free(void)
+{
+    size_t index;
+    for (index = 0; index < review_line_count; ++index) {
+        free(review_lines[index]);
+    }
+    free(review_lines);
+    review_lines = NULL;
+    review_line_count = 0;
+    review_line_capacity = 0;
+    review_selected = 0;
+    review_top = 0;
+    review_new_line = 0;
+}
+
+static size_t review_text_length(void)
+{
+    size_t total = review_line_count == 0 ? 0 : review_line_count - 1;
+    size_t index;
+    for (index = 0; index < review_line_count; ++index) {
+        total += strlen(review_lines[index]);
+    }
+    return total;
+}
+
+static int review_editor_load(const char *text)
+{
+    const char *line_start;
+    size_t line_count = 1;
+    size_t index = 0;
+    size_t length;
+    const char *cursor;
+    if (text == NULL || text[0] == '\0') {
+        return 0;
+    }
+    length = strlen(text);
+    if (length > UI_REVIEW_MAX) {
+        return 1;
+    }
+    for (cursor = text; *cursor != '\0'; ++cursor) {
+        if (*cursor == '\n') {
+            ++line_count;
+        }
+    }
+    review_lines = calloc(line_count, sizeof(*review_lines));
+    if (review_lines == NULL) {
+        return -1;
+    }
+    review_line_capacity = line_count;
+    line_start = text;
+    for (;;) {
+        const char *newline = strchr(line_start, '\n');
+        const char *line_end = newline == NULL ? line_start + strlen(line_start) : newline;
+        size_t line_length;
+        if (line_end > line_start && line_end[-1] == '\r') {
+            --line_end;
+        }
+        line_length = (size_t)(line_end - line_start);
+        review_lines[index] = review_duplicate(line_start, line_length);
+        if (review_lines[index] == NULL) {
+            review_line_count = index + 1;
+            review_editor_free();
+            return -1;
+        }
+        ++index;
+        if (newline == NULL) {
+            break;
+        }
+        line_start = newline + 1;
+    }
+    review_line_count = line_count;
+    return 0;
+}
+
+static int review_replace_line(size_t index, const char *text)
+{
+    size_t total;
+    size_t base;
+    size_t length;
+    char *copy;
+    if (index >= review_line_count) {
+        return -1;
+    }
+    total = review_text_length();
+    base = total - strlen(review_lines[index]);
+    length = strlen(text);
+    if (length > UI_REVIEW_MAX - base) {
+        return 1;
+    }
+    copy = review_duplicate(text, length);
+    if (copy == NULL) {
+        return -1;
+    }
+    free(review_lines[index]);
+    review_lines[index] = copy;
+    return 0;
+}
+
+static int review_append_line(const char *text)
+{
+    size_t total = review_text_length();
+    size_t extra = strlen(text) + (review_line_count == 0 ? 0 : 1);
+    char *copy;
+    if (extra > UI_REVIEW_MAX || total > UI_REVIEW_MAX - extra) {
+        return 1;
+    }
+    if (review_line_count == review_line_capacity) {
+        size_t capacity = review_line_capacity == 0 ? 8 : review_line_capacity * 2;
+        char **lines = realloc(review_lines, capacity * sizeof(*lines));
+        if (lines == NULL) {
+            return -1;
+        }
+        review_lines = lines;
+        review_line_capacity = capacity;
+    }
+    copy = review_duplicate(text, strlen(text));
+    if (copy == NULL) {
+        return -1;
+    }
+    review_lines[review_line_count++] = copy;
+    review_selected = review_line_count - 1;
+    return 0;
+}
+
+static int review_join(char *output, size_t output_size)
+{
+    size_t total = review_text_length();
+    size_t position = 0;
+    size_t index;
+    if (total > UI_REVIEW_MAX || total + 1 > output_size) {
+        return -1;
+    }
+    for (index = 0; index < review_line_count; ++index) {
+        size_t length = strlen(review_lines[index]);
+        if (index > 0) {
+            output[position++] = '\n';
+        }
+        memcpy(output + position, review_lines[index], length);
+        position += length;
+    }
+    output[position] = '\0';
+    return 0;
+}
+
+static int review_visible_rows(void)
+{
+    int rows = (ScreenHeight() - UI_REVIEW_HEADER_HEIGHT - UI_REVIEW_TOOLBAR_HEIGHT) / UI_REVIEW_ROW_HEIGHT;
+    if (rows < 1) {
+        return 1;
+    }
+    if (rows > 10) {
+        return 10;
+    }
+    return rows;
+}
+
+static void draw_review(void)
+{
+    int width = ScreenWidth();
+    int margin = width / 16;
+    int visible = review_visible_rows();
+    int row;
+    size_t max_top = review_line_count > (size_t)visible ? review_line_count - (size_t)visible : 0;
+    static const char *const labels[] = {"Edit line", "Add line", "Delete line", "Save", "Cancel"};
+    if (review_selected >= review_line_count && review_line_count > 0) {
+        review_selected = review_line_count - 1;
+    }
+    if (review_top > max_top) {
+        review_top = max_top;
+    }
+    ClearScreen();
+    SetFont(title_font, BLACK);
+    DrawTextRect(margin, 14, width - 2 * margin, 46, "Review (plain text)",
+                 ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    SetFont(small_font, DGRAY);
+    DrawTextRect(margin, 64, width - 2 * margin, 44,
+                 "Tap a line to edit it. Add line creates a paragraph or blank line.",
+                 ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
+    if (review_line_count > 0) {
+        size_t end = review_top + (size_t)visible;
+        if (end > review_line_count) {
+            end = review_line_count;
+        }
+        snprintf(dialog_text, sizeof(dialog_text), "Lines %lu-%lu of %lu",
+                 (unsigned long)review_top + 1, (unsigned long)end,
+                 (unsigned long)review_line_count);
+        DrawTextRect(margin, 112, width - 2 * margin, 24, dialog_text,
+                     ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    }
+    DrawLine(margin, UI_REVIEW_HEADER_HEIGHT - 8, width - margin, UI_REVIEW_HEADER_HEIGHT - 8, BLACK);
+    if (review_line_count == 0) {
+        SetFont(body_font, DGRAY);
+        DrawTextRect(margin, UI_REVIEW_HEADER_HEIGHT + 30, width - 2 * margin, 100,
+                     "No review text yet. Tap Add line to begin.",
+                     ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
+    } else {
+        for (row = 0; row < visible && review_top + (size_t)row < review_line_count; ++row) {
+            size_t position = review_top + (size_t)row;
+            int y = UI_REVIEW_HEADER_HEIGHT + row * UI_REVIEW_ROW_HEIGHT;
+            int selected = position == review_selected;
+            const char *line = review_lines[position];
+            if (selected) {
+                FillArea(margin, y, width - 2 * margin, UI_REVIEW_ROW_HEIGHT - 4, LGRAY);
+            }
+            DrawRect(margin, y, width - 2 * margin, UI_REVIEW_ROW_HEIGHT - 4,
+                     selected ? BLACK : LGRAY);
+            SetFont(small_font, DGRAY);
+            snprintf(dialog_text, sizeof(dialog_text), "%lu", (unsigned long)position + 1);
+            DrawTextRect(margin + 8, y + 6, 48, UI_REVIEW_ROW_HEIGHT - 16, dialog_text,
+                         ALIGN_RIGHT | VALIGN_MIDDLE | ALIGN_FIT);
+            SetFont(body_font, BLACK);
+            DrawTextRect(margin + 66, y + 6, width - 2 * margin - 78, UI_REVIEW_ROW_HEIGHT - 16,
+                         line[0] == '\0' ? "(empty line)" : line,
+                         ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+        }
+    }
+    for (row = 0; row < UI_REVIEW_BUTTON_COUNT; ++row) {
+        draw_button(review_button_rect(row), labels[row]);
+    }
+    FullUpdate();
+}
+
+static void move_review_selection(int delta)
+{
+    int visible;
+    if (review_line_count == 0) {
+        return;
+    }
+    if (review_selected >= review_line_count) {
+        review_selected = review_line_count - 1;
+    }
+    if (delta < 0) {
+        size_t amount = (size_t)(-delta);
+        review_selected = amount > review_selected ? 0 : review_selected - amount;
+    } else {
+        review_selected += (size_t)delta;
+        if (review_selected >= review_line_count) {
+            review_selected = review_line_count - 1;
+        }
+    }
+    visible = review_visible_rows();
+    if (review_selected < review_top) {
+        review_top = review_selected;
+    }
+    if (review_selected >= review_top + (size_t)visible) {
+        review_top = review_selected - (size_t)visible + 1;
+    }
+    draw_review();
+}
+
+static void review_keyboard_done(char *text)
+{
+    int result = 0;
+    if (text != NULL) {
+        if (review_new_line) {
+            result = review_append_line(text);
+        } else {
+            result = review_replace_line(review_selected, text);
+        }
+    }
+    review_new_line = 0;
+    if (result > 0) {
+        show_error("Review is limited to 8191 characters");
+    } else if (result < 0) {
+        show_error("Out of memory while editing the review");
+    }
+    draw_review();
+}
+
+static void start_review_line(int new_line)
+{
+    if (!new_line && review_selected >= review_line_count) {
+        return;
+    }
+    if (new_line) {
+        review_keyboard_buffer[0] = '\0';
+    } else {
+        snprintf(review_keyboard_buffer, sizeof(review_keyboard_buffer), "%s", review_lines[review_selected]);
+    }
+    review_new_line = new_line;
+    OpenKeyboard(new_line ? "New review line" : "Edit review line",
+                 review_keyboard_buffer, sizeof(review_keyboard_buffer) - 1,
+                 KBD_NORMAL | KBD_NOSELECT, review_keyboard_done);
+}
+
+static void delete_review_line(void)
+{
+    size_t index;
+    if (review_selected >= review_line_count) {
+        return;
+    }
+    free(review_lines[review_selected]);
+    --review_line_count;
+    for (index = review_selected; index < review_line_count; ++index) {
+        review_lines[index] = review_lines[index + 1];
+    }
+    review_lines[review_line_count] = NULL;
+    if (review_selected >= review_line_count && review_line_count > 0) {
+        review_selected = review_line_count - 1;
+    }
+    draw_review();
+}
+
+static void save_review(void)
+{
+    Book *book;
+    if (selected_book >= library.count) {
+        cancel_review();
+        return;
+    }
+    if (review_join(review_keyboard_buffer, sizeof(review_keyboard_buffer)) != 0) {
+        show_error("Review is too long to save");
+        return;
+    }
+    book = &library.books[selected_book];
+    if (book_set(book, BOOK_REVIEW, review_keyboard_buffer) != 0 ||
+        book_set(book, BOOK_LOCAL_MODIFIED, "1") != 0) {
+        show_error("Out of memory while saving the review");
+        return;
+    }
+    if (save_library() != 0) {
+        return;
+    }
+    review_editor_free();
+    screen = SCREEN_DETAIL;
+    draw_detail();
+}
+
+static void cancel_review(void)
+{
+    review_editor_free();
+    screen = SCREEN_DETAIL;
+    draw_detail();
+}
+
+static void start_review(void)
+{
+    int result;
+    if (selected_book >= library.count) {
+        return;
+    }
+    review_editor_free();
+    result = review_editor_load(book_get(&library.books[selected_book], BOOK_REVIEW));
+    if (result > 0) {
+        show_error("Review is too long to edit (8191 character limit)");
+        return;
+    }
+    if (result < 0) {
+        show_error("Out of memory while opening the review");
+        return;
+    }
+    review_selected = 0;
+    review_top = 0;
+    screen = SCREEN_REVIEW;
+    draw_review();
+}
+
+static void review_pointer(int x, int y)
+{
+    int index;
+    int row;
+    size_t position;
+    for (index = 0; index < UI_REVIEW_BUTTON_COUNT; ++index) {
+        if (inside(review_button_rect(index), x, y)) {
+            if (index == 0) {
+                start_review_line(0);
+            } else if (index == 1) {
+                start_review_line(1);
+            } else if (index == 2) {
+                delete_review_line();
+            } else if (index == 3) {
+                save_review();
+            } else {
+                cancel_review();
+            }
+            return;
+        }
+    }
+    if (y < UI_REVIEW_HEADER_HEIGHT || y >= ScreenHeight() - UI_REVIEW_TOOLBAR_HEIGHT) {
+        return;
+    }
+    row = (y - UI_REVIEW_HEADER_HEIGHT) / UI_REVIEW_ROW_HEIGHT;
+    if (row >= review_visible_rows()) {
+        return;
+    }
+    position = review_top + (size_t)row;
+    if (position < review_line_count) {
+        review_selected = position;
+        start_review_line(0);
+    }
+}
+
 static void update_selected(int operation)
 {
     Book *book;
     int result;
     if (selected_book >= library.count) {
+        return;
+    }
+    if (operation == 5) {
+        start_review();
         return;
     }
     book = &library.books[selected_book];
@@ -737,8 +1184,12 @@ static void update_selected(int operation)
         result = book_set_progress(book, book_progress(book) + 5);
     } else if (operation == 2) {
         result = book_cycle_status(book);
+    } else if (operation == 3) {
+        result = book_adjust_rating(book, -1);
+    } else if (operation == 4) {
+        result = book_adjust_rating(book, 1);
     } else {
-        result = book_cycle_rating(book);
+        return;
     }
     if (result != 0) {
         show_error("Out of memory while updating the book");
@@ -799,7 +1250,7 @@ static void search_keyboard(char *text)
 static void start_search(void)
 {
     snprintf(keyboard_buffer, sizeof(keyboard_buffer), "%s", search_query);
-    OpenKeyboard("Search title, author, or ISBN", keyboard_buffer, sizeof(keyboard_buffer), KBD_NORMAL, search_keyboard);
+    OpenKeyboard("Search title, author, or ISBN", keyboard_buffer, sizeof(keyboard_buffer) - 1, KBD_NORMAL, search_keyboard);
 }
 
 static int csv_extension(const char *name)
@@ -1051,7 +1502,7 @@ static void start_add_book(void)
 {
     add_stage = ADD_TITLE;
     keyboard_buffer[0] = '\0';
-    OpenKeyboard("Book title", keyboard_buffer, sizeof(keyboard_buffer), KBD_NORMAL, add_keyboard);
+    OpenKeyboard("Book title", keyboard_buffer, sizeof(keyboard_buffer) - 1, KBD_NORMAL, add_keyboard);
 }
 
 static void finish_add_book(const char *authors)
@@ -1109,7 +1560,7 @@ static void add_keyboard(char *text)
         snprintf(new_title, sizeof(new_title), "%s", text);
         add_stage = ADD_AUTHOR;
         keyboard_buffer[0] = '\0';
-        OpenKeyboard("Author", keyboard_buffer, sizeof(keyboard_buffer), KBD_NORMAL, add_keyboard);
+        OpenKeyboard("Author", keyboard_buffer, sizeof(keyboard_buffer) - 1, KBD_NORMAL, add_keyboard);
     } else {
         if (is_blank(text)) {
             show_message(ICON_WARNING, "Author required", "Enter an author for the book.");
@@ -1160,9 +1611,9 @@ static void library_pointer(int x, int y)
 static void detail_pointer(int x, int y)
 {
     int index;
-    for (index = 0; index < 5; ++index) {
+    for (index = 0; index < UI_DETAIL_BUTTON_COUNT; ++index) {
         if (inside(detail_button_rect(index), x, y)) {
-            if (index == 4) {
+            if (index == UI_DETAIL_BUTTON_COUNT - 1) {
                 screen = SCREEN_LIBRARY;
                 draw_library();
             } else {
@@ -1183,7 +1634,9 @@ static int handle_keypress(int key)
         return 1;
     }
     if (key == IV_KEY_BACK) {
-        if (screen == SCREEN_DETAIL) {
+        if (screen == SCREEN_REVIEW) {
+            cancel_review();
+        } else if (screen == SCREEN_DETAIL) {
             screen = SCREEN_LIBRARY;
             draw_library();
         } else if (screen == SCREEN_SYNC) {
@@ -1192,6 +1645,33 @@ static int handle_keypress(int key)
             CloseApp();
         }
         return 1;
+    }
+    if (screen == SCREEN_REVIEW) {
+        if (key == IV_KEY_UP || key == IV_KEY_PREV) {
+            move_review_selection(-1);
+            return 1;
+        }
+        if (key == IV_KEY_DOWN || key == IV_KEY_NEXT) {
+            move_review_selection(1);
+            return 1;
+        }
+        if (key == IV_KEY_OK) {
+            start_review_line(review_line_count == 0);
+            return 1;
+        }
+        if (key == IV_KEY_PLUS) {
+            start_review_line(1);
+            return 1;
+        }
+        if (key == IV_KEY_MINUS) {
+            delete_review_line();
+            return 1;
+        }
+        if (key == IV_KEY_MENU) {
+            save_review();
+            return 1;
+        }
+        return 0;
     }
     if (screen == SCREEN_SYNC) {
         if (key == IV_KEY_UP || key == IV_KEY_PREV) {
@@ -1228,6 +1708,18 @@ static int handle_keypress(int key)
         }
         return 0;
     }
+    if (key == IV_KEY_UP) {
+        update_selected(3);
+        return 1;
+    }
+    if (key == IV_KEY_DOWN) {
+        update_selected(4);
+        return 1;
+    }
+    if (key == IV_KEY_MENU) {
+        update_selected(5);
+        return 1;
+    }
     if (key == IV_KEY_MINUS || key == IV_KEY_LEFT) {
         update_selected(0);
         return 1;
@@ -1241,6 +1733,95 @@ static int handle_keypress(int key)
         return 1;
     }
     return 0;
+}
+
+static void pointer_down(int x, int y)
+{
+    pointer_active = 1;
+    pointer_dragged = 0;
+    pointer_start_x = x;
+    pointer_start_y = y;
+    pointer_screen = screen;
+    if (screen == SCREEN_SYNC) {
+        pointer_start_top = sync_top;
+    } else if (screen == SCREEN_REVIEW) {
+        pointer_start_top = review_top;
+    } else {
+        pointer_start_top = top_book;
+    }
+}
+
+static void pointer_move(int x, int y)
+{
+    int dx;
+    int dy;
+    int row_height;
+    int visible;
+    int rows;
+    size_t total;
+    size_t max_top;
+    size_t current_top;
+    size_t new_top;
+    if (!pointer_active || screen != pointer_screen) {
+        return;
+    }
+    dx = x - pointer_start_x;
+    dy = y - pointer_start_y;
+    if (!pointer_dragged) {
+        if (abs(dx) < UI_SCROLL_THRESHOLD && abs(dy) < UI_SCROLL_THRESHOLD) {
+            return;
+        }
+        pointer_dragged = 1;
+    }
+    if (abs(dx) > abs(dy)) {
+        return;
+    }
+    if (screen == SCREEN_LIBRARY) {
+        total = view.count;
+        current_top = top_book;
+        row_height = UI_ROW_HEIGHT;
+        visible = visible_rows();
+    } else if (screen == SCREEN_SYNC) {
+        total = sync_total_rows();
+        current_top = sync_top;
+        row_height = UI_SYNC_ROW_HEIGHT;
+        visible = sync_visible_rows();
+    } else if (screen == SCREEN_REVIEW) {
+        total = review_line_count;
+        current_top = review_top;
+        row_height = UI_REVIEW_ROW_HEIGHT;
+        visible = review_visible_rows();
+    } else {
+        return;
+    }
+    if (total == 0) {
+        return;
+    }
+    max_top = total > (size_t)visible ? total - (size_t)visible : 0;
+    rows = (pointer_start_y - y) / row_height;
+    if (rows < 0) {
+        size_t amount = (size_t)(-rows);
+        new_top = amount > pointer_start_top ? 0 : pointer_start_top - amount;
+    } else {
+        new_top = pointer_start_top + (size_t)rows;
+    }
+    if (new_top > max_top) {
+        new_top = max_top;
+    }
+    if (new_top == current_top) {
+        return;
+    }
+    if (screen == SCREEN_LIBRARY) {
+        top_book = new_top;
+        selected_book = view.indices[new_top];
+    } else if (screen == SCREEN_SYNC) {
+        sync_top = new_top;
+        sync_selected = new_top;
+    } else {
+        review_top = new_top;
+        review_selected = new_top;
+    }
+    draw();
 }
 
 static int main_handler(int type, int par1, int par2)
@@ -1264,6 +1845,9 @@ static int main_handler(int type, int par1, int par2)
         sync_top = 0;
         sync_selected = 0;
         sync_active = 0;
+        review_editor_free();
+        pointer_active = 0;
+        pointer_dragged = 0;
         sort_mode = VIEW_SORT_LATEST_ADDED;
         search_query[0] = '\0';
         screen = SCREEN_LIBRARY;
@@ -1280,14 +1864,33 @@ static int main_handler(int type, int par1, int par2)
         return 1;
 
     case EVT_POINTERDOWN:
+        pointer_down(par1, par2);
+        return 1;
+
+    case EVT_POINTERMOVE:
+    case EVT_POINTERDRAG:
+        pointer_move(par1, par2);
+        return 1;
+
     case EVT_POINTERCANCEL:
+        pointer_active = 0;
+        pointer_dragged = 0;
         return 1;
 
     case EVT_POINTERUP:
+        if (pointer_dragged || (pointer_active && screen != pointer_screen)) {
+            pointer_active = 0;
+            pointer_dragged = 0;
+            return 1;
+        }
+        pointer_active = 0;
+        pointer_dragged = 0;
         if (screen == SCREEN_DETAIL) {
             detail_pointer(par1, par2);
         } else if (screen == SCREEN_SYNC) {
             sync_pointer(par1, par2);
+        } else if (screen == SCREEN_REVIEW) {
+            review_pointer(par1, par2);
         } else {
             library_pointer(par1, par2);
         }
@@ -1298,6 +1901,7 @@ static int main_handler(int type, int par1, int par2)
 
     case EVT_EXIT:
         clear_sync();
+        review_editor_free();
         library_view_free(&view);
         library_free(&library);
         if (title_font != NULL) {

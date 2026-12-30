@@ -213,6 +213,7 @@ int storygraph_import(Library *library, const CsvTable *table, StorygraphImportR
                     BOOK_DATES_READ,
                     BOOK_READ_COUNT,
                     BOOK_STAR_RATING,
+                    BOOK_REVIEW,
                     BOOK_LOCAL_PROGRESS,
                     BOOK_LOCAL_MODIFIED
                 };

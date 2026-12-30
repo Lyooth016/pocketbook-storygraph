@@ -62,6 +62,7 @@ void book_current_date(char output[11]);
 int book_set_progress(Book *book, int progress);
 int book_cycle_status(Book *book);
 int book_cycle_rating(Book *book);
+int book_adjust_rating(Book *book, int quarter_steps);
 
 void library_init(Library *library);
 void library_free(Library *library);

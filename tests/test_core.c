@@ -74,6 +74,7 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(strcmp(book_status_shelf(book), "currently-reading") == 0);
     CHECK(book_set_progress(book, 42) == 0);
     CHECK(book_cycle_rating(book) == 0);
+    CHECK(book_set(book, BOOK_REVIEW, "Local first line\n\nLocal third line") == 0);
     CHECK(book_progress(book) == 42);
     CHECK(book_rating(book) == 1);
 
@@ -86,9 +87,11 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(book_progress(book) == 42);
     CHECK(book_rating(book) == 1);
     CHECK(strcmp(book_status_shelf(book), "currently-reading") == 0);
+    CHECK(strcmp(book_get(book, BOOK_REVIEW), "Local first line\n\nLocal third line") == 0);
 
     CHECK(storygraph_export_import(&library, &output, error, sizeof(error)) == 0);
     CHECK(output.count == 4);
+    CHECK(output.rows[0].count == 22);
     CHECK(strcmp(cell(&output, 0, "Title"), "Title") == 0);
     CHECK(strcmp(cell(&output, 0, "Exclusive Shelf"), "Exclusive Shelf") == 0);
     CHECK(strcmp(cell(&output, 0, "Read Count"), "Read Count") == 0);
@@ -102,6 +105,7 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(strcmp(cell(&output, 2, "Additional Authors"), "John Smith") == 0);
     CHECK(strcmp(cell(&output, 2, "ISBN"), "0306406152") == 0);
     CHECK(strcmp(cell(&output, 2, "My Rating"), "1") == 0);
+    CHECK(strcmp(cell(&output, 2, "My Review"), "Local first line\n\nLocal third line") == 0);
     CHECK(strcmp(cell(&output, 3, "ISBN"), "") == 0);
     CHECK(strcmp(cell(&output, 3, "ISBN13"), "") == 0);
     CHECK(strcmp(cell(&output, 3, "Exclusive Shelf"), "did-not-finish") == 0);
@@ -115,7 +119,7 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     book = find_title(&loaded, "A & B");
     CHECK(book != NULL);
     CHECK(book_progress(book) == 42);
-    CHECK(strstr(book_get(book, BOOK_REVIEW), "Second line") != NULL);
+    CHECK(strcmp(book_get(book, BOOK_REVIEW), "Local first line\n\nLocal third line") == 0);
     library_free(&loaded);
     csv_table_free(&output);
     csv_table_init(&output);
@@ -180,6 +184,26 @@ static int test_status_and_rating(void)
     CHECK(book_cycle_status(&book) == 0);
     CHECK(strcmp(book_status_shelf(&book), "to-read") == 0);
     CHECK(book_progress(&book) == 0);
+    CHECK(book_set(&book, BOOK_STAR_RATING, "0") == 0);
+    CHECK(book_adjust_rating(&book, -1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "0") == 0);
+    CHECK(book_adjust_rating(&book, 1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "0.25") == 0);
+    CHECK(book_adjust_rating(&book, 1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "0.5") == 0);
+    CHECK(book_adjust_rating(&book, 2) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "1") == 0);
+    CHECK(book_set(&book, BOOK_STAR_RATING, "4.75") == 0);
+    CHECK(book_adjust_rating(&book, 1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "5") == 0);
+    CHECK(book_adjust_rating(&book, 1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "5") == 0);
+    CHECK(book_adjust_rating(&book, -1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "4.75") == 0);
+    CHECK(book_set(&book, BOOK_STAR_RATING, "0.25") == 0);
+    CHECK(book_adjust_rating(&book, -1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "0") == 0);
+    CHECK(book_is_modified(&book));
     book_free(&book);
     return 0;
 }

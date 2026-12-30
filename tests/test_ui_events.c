@@ -26,6 +26,9 @@ static imenu *last_menu;
 static char keyboard_title[128];
 static char last_message[512];
 static iv_handler main_event_handler;
+static iv_keyboardhandler fake_keyboard_handler;
+static char *fake_keyboard_buffer;
+static int fake_keyboard_maxlen;
 
 int ScreenWidth(void)
 {
@@ -127,12 +130,12 @@ void OpenMenu(imenu *menu, int pos, int x, int y, iv_menuhandler handler)
 
 void OpenKeyboard(const char *title, char *buffer, int maxlen, int flags, iv_keyboardhandler handler)
 {
-    (void)buffer;
-    (void)maxlen;
     (void)flags;
-    (void)handler;
     ++open_keyboard_count;
     snprintf(keyboard_title, sizeof(keyboard_title), "%s", title);
+    fake_keyboard_buffer = buffer;
+    fake_keyboard_maxlen = maxlen;
+    fake_keyboard_handler = handler;
 }
 
 void ShowHourglassForce(void)
@@ -177,16 +180,109 @@ void InkViewMain(iv_handler handler)
     main_event_handler = handler;
 }
 
+static int tap_rect(UiRect rect)
+{
+    return main_handler(EVT_POINTERUP, rect.x + rect.w / 2, rect.y + rect.h / 2);
+}
+
 static int tap_main_button(int index)
 {
-    UiRect rect = main_button_rect(index);
-    return main_handler(EVT_POINTERUP, rect.x + rect.w / 2, rect.y + rect.h / 2);
+    return tap_rect(main_button_rect(index));
+}
+
+static int tap_detail_button(int index)
+{
+    return tap_rect(detail_button_rect(index));
+}
+
+static int tap_review_button(int index)
+{
+    return tap_rect(review_button_rect(index));
+}
+
+static int complete_keyboard(const char *text)
+{
+    iv_keyboardhandler handler = fake_keyboard_handler;
+    size_t length;
+    if (handler == NULL) {
+        return -1;
+    }
+    fake_keyboard_handler = NULL;
+    if (text == NULL) {
+        handler(NULL);
+        return 0;
+    }
+    length = strlen(text);
+    if (length > (size_t)fake_keyboard_maxlen) {
+        return -1;
+    }
+    memcpy(fake_keyboard_buffer, text, length + 1);
+    handler(fake_keyboard_buffer);
+    return 0;
+}
+
+static void add_test_book(int index)
+{
+    Book book;
+    char title[64];
+    char date[11];
+    snprintf(title, sizeof(title), "Book %02d", index);
+    book_current_date(date);
+    book_init(&book);
+    if (book_set(&book, BOOK_TITLE, title) != 0 ||
+        book_set(&book, BOOK_AUTHORS, "Test Author") != 0 ||
+        book_set(&book, BOOK_READ_STATUS, "currently-reading") != 0 ||
+        book_set(&book, BOOK_DATE_ADDED, date) != 0 ||
+        book_set(&book, BOOK_STAR_RATING, "0") != 0 ||
+        book_set(&book, BOOK_READ_COUNT, "0") != 0 ||
+        book_set(&book, BOOK_LOCAL_PROGRESS, "0") != 0 ||
+        book_set(&book, BOOK_LOCAL_MODIFIED, "1") != 0 ||
+        library_add(&library, &book) != 0) {
+        fprintf(stderr, "Could not add test book\n");
+        exit(2);
+    }
+    book_free(&book);
+}
+
+static int prepare_sync_rows(void)
+{
+    size_t index;
+    const size_t count = 20;
+    pocketbook_library.books = calloc(count, sizeof(*pocketbook_library.books));
+    sync_plan.added = calloc(count, sizeof(*sync_plan.added));
+    if (pocketbook_library.books == NULL || sync_plan.added == NULL) {
+        clear_sync();
+        return -1;
+    }
+    pocketbook_library.count = count;
+    pocketbook_library.capacity = count;
+    sync_plan.added_count = count;
+    sync_plan.pb_count = count;
+    sync_plan.local_count = library.count;
+    for (index = 0; index < count; ++index) {
+        PocketBookBook *book = &pocketbook_library.books[index];
+        book->title = malloc(32);
+        book->path = malloc(32);
+        if (book->title == NULL || book->path == NULL) {
+            clear_sync();
+            return -1;
+        }
+        snprintf(book->title, 32, "Sync book %02lu", (unsigned long)index);
+        snprintf(book->path, 32, "/tmp/book-%02lu.epub", (unsigned long)index);
+        book->current_page = 1;
+        book->page_count = 100;
+        sync_plan.added[index] = index;
+    }
+    return 0;
 }
 
 static int run_test(void)
 {
     int count;
     int updates;
+    int index;
+    char error[256];
+    Library loaded;
     remove(CONFIGPATH "/pocketbook-storygraph/library.csv");
     mkdir(CONFIGPATH, 0775);
     mkdir(FLASHDIR, 0775);
@@ -197,6 +293,9 @@ static int run_test(void)
     CHECK(panel_type == PANEL_DISABLED);
     CHECK(font_count == 4);
     CHECK(main_event_handler == NULL);
+    for (index = 0; index < 20; ++index) {
+        add_test_book(index);
+    }
     updates = full_update_count;
     CHECK(main_handler(EVT_SHOW, 0, 0) == 1);
     CHECK(full_update_count > updates);
@@ -242,6 +341,121 @@ static int run_test(void)
     CHECK(tap_main_button(5) == 1);
     CHECK(open_keyboard_count == count + 1);
     CHECK(strcmp(keyboard_title, "Book title") == 0);
+
+    CHECK(view.count == 20);
+    CHECK(top_book == 0);
+    CHECK(main_handler(EVT_POINTERDOWN, 400, 800) == 1);
+    CHECK(main_handler(EVT_POINTERMOVE, 400, 800 - 2 * UI_ROW_HEIGHT) == 1);
+    CHECK(pointer_dragged == 1);
+    CHECK(top_book == 2);
+    CHECK(main_handler(EVT_POINTERUP, 400, 800 - 2 * UI_ROW_HEIGHT) == 1);
+    CHECK(screen == SCREEN_LIBRARY);
+    CHECK(main_handler(EVT_POINTERDOWN, 400, 400) == 1);
+    CHECK(main_handler(EVT_POINTERDRAG, 400, 400 + UI_ROW_HEIGHT) == 1);
+    CHECK(top_book == 1);
+    CHECK(main_handler(EVT_POINTERUP, 400, 400 + UI_ROW_HEIGHT) == 1);
+    CHECK(screen == SCREEN_LIBRARY);
+    CHECK(prepare_sync_rows() == 0);
+    sync_active = 1;
+    sync_top = 0;
+    sync_selected = 0;
+    screen = SCREEN_SYNC;
+    draw_sync();
+    CHECK(main_handler(EVT_POINTERDOWN, 400, 800) == 1);
+    CHECK(main_handler(EVT_POINTERMOVE, 400, 800 - 2 * UI_SYNC_ROW_HEIGHT) == 1);
+    CHECK(sync_top == 2);
+    CHECK(main_handler(EVT_POINTERUP, 400, 800 - 2 * UI_SYNC_ROW_HEIGHT) == 1);
+    CHECK(screen == SCREEN_SYNC);
+    CHECK(sync_active == 1);
+    clear_sync();
+    screen = SCREEN_LIBRARY;
+    top_book = 0;
+    selected_book = view.indices[0];
+    screen = SCREEN_DETAIL;
+    draw_detail();
+    CHECK(book_set(&library.books[selected_book], BOOK_STAR_RATING, "0") == 0);
+    CHECK(tap_detail_button(4) == 1);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_STAR_RATING), "0.25") == 0);
+    CHECK(tap_detail_button(3) == 1);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_STAR_RATING), "0") == 0);
+    CHECK(tap_detail_button(3) == 1);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_STAR_RATING), "0") == 0);
+
+    CHECK(tap_detail_button(5) == 1);
+    CHECK(screen == SCREEN_REVIEW);
+    CHECK(review_line_count == 0);
+    count = open_keyboard_count;
+    CHECK(tap_review_button(1) == 1);
+    CHECK(open_keyboard_count == count + 1);
+    CHECK(strcmp(keyboard_title, "New review line") == 0);
+    CHECK(complete_keyboard("First line") == 0);
+    CHECK(review_line_count == 1);
+    CHECK(tap_review_button(1) == 1);
+    CHECK(complete_keyboard("Second line") == 0);
+    CHECK(review_line_count == 2);
+    review_selected = 0;
+    CHECK(tap_review_button(0) == 1);
+    CHECK(strcmp(keyboard_title, "Edit review line") == 0);
+    CHECK(complete_keyboard("First edited") == 0);
+    CHECK(strcmp(review_lines[0], "First edited") == 0);
+    CHECK(tap_review_button(1) == 1);
+    CHECK(complete_keyboard("") == 0);
+    CHECK(review_line_count == 3);
+    CHECK(tap_review_button(3) == 1);
+    CHECK(screen == SCREEN_DETAIL);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
+                 "First edited\nSecond line\n") == 0);
+    CHECK(book_is_modified(&library.books[selected_book]));
+    library_init(&loaded);
+    CHECK(storage_load(storage_path, &loaded, error, sizeof(error)) == 0);
+    CHECK(loaded.count == library.count);
+    CHECK(strcmp(book_get(&loaded.books[selected_book], BOOK_REVIEW),
+                 "First edited\nSecond line\n") == 0);
+    library_free(&loaded);
+
+    CHECK(tap_detail_button(5) == 1);
+    CHECK(tap_review_button(1) == 1);
+    CHECK(complete_keyboard("Discard this line") == 0);
+    CHECK(tap_review_button(4) == 1);
+    CHECK(screen == SCREEN_DETAIL);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
+                 "First edited\nSecond line\n") == 0);
+
+    CHECK(tap_detail_button(5) == 1);
+    for (index = 0; index < 12; ++index) {
+        char line[32];
+        snprintf(line, sizeof(line), "Extra %02d", index);
+        CHECK(review_append_line(line) == 0);
+    }
+    review_selected = 0;
+    review_top = 0;
+    draw_review();
+    count = open_keyboard_count;
+    CHECK(main_handler(EVT_POINTERDOWN, 400, 700) == 1);
+    CHECK(main_handler(EVT_POINTERMOVE, 400, 700 - 3 * UI_REVIEW_ROW_HEIGHT) == 1);
+    CHECK(review_top == 3);
+    CHECK(main_handler(EVT_POINTERUP, 400, 700 - 3 * UI_REVIEW_ROW_HEIGHT) == 1);
+    CHECK(open_keyboard_count == count);
+    CHECK(screen == SCREEN_REVIEW);
+    review_selected = 0;
+    CHECK(tap_review_button(0) == 1);
+    CHECK(complete_keyboard(NULL) == 0);
+    CHECK(strcmp(review_lines[0], "First edited") == 0);
+    CHECK(tap_review_button(4) == 1);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
+                 "First edited\nSecond line\n") == 0);
+
+    CHECK(tap_detail_button(5) == 1);
+    while (review_line_count > 0) {
+        review_selected = 0;
+        delete_review_line();
+    }
+    CHECK(tap_review_button(3) == 1);
+    CHECK(book_get(&library.books[selected_book], BOOK_REVIEW)[0] == '\0');
+    screen = SCREEN_LIBRARY;
+    selected_book = 0;
+    top_book = 0;
+    draw_library();
 
     CHECK(main_handler(999, 0, 0) == 0);
     count = close_app_count;

@@ -8,10 +8,10 @@ Use it to import a StoryGraph library CSV, search and sort books, update reading
 
 - All 4 host suites pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
 - PocketBook sync tests use a synthetic SQLite WAL database and verify read-only source data, matching, progress, additions, and checked versus unchecked deletion.
-- UI event tests simulate taps on all six main buttons, folder navigation, panel disabling, foreground activation, and handled-event return values.
+- UI event tests simulate taps on all six main buttons, touch dragging in both directions, drag-versus-tap suppression, quarter-step rating controls, multiline review editing, keyboard cancellation, and local save/reload.
 - The UI compiles against both the public 6.5 and versioned 6.11 B288 InkView headers.
 - The test executable links against the 6.11 B288 `libinkview.so`; every InkView symbol used by the app resolves against that library. Its only versioned glibc reference is `GLIBC_2.4`. SQLite is bundled, so no firmware `libsqlite3` is required.
-- **The screenshots confirm that U710.6.11.2124 launches and draws the previous build. The corrected input build and the actual explorer schema still require on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
+- **U710.6.11.2124 launched the previous build and its corrected input handling was confirmed on-device. This newer scrolling/rating/review build still requires on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
 
 ## Download and install (test build)
 
@@ -41,8 +41,10 @@ If the app does not launch, delete `applications/pocketbook-storygraph.app`; do 
 
 - Import a StoryGraph library CSV export.
 - Match existing books by ISBN/UID, then by normalized title and author.
-- Preserve newer on-device status, progress, rating, and reading dates when re-importing.
-- Track status, percentage progress, and whole-star ratings locally.
+- Preserve newer on-device status, progress, rating, review, and reading dates when re-importing.
+- Track status, percentage progress, and 0-5 ratings in 0.25-star steps locally.
+- Write and edit multiline plain-text reviews with explicit Save and Cancel controls.
+- Drag to scroll the library, Sync preview, and review lines without triggering a tap when the drag ends.
 - Sync from PocketBook only when **Sync** is tapped, with a review preview and default-unchecked deletion boxes.
 - Search titles, authors, and ISBN/UID values, with five sorting orders.
 - Add books manually by title and author.
@@ -103,8 +105,12 @@ The importer requires the StoryGraph `Title`, `Authors`, and `Read Status` heade
 - Tap a book to open its details.
 - Use **-5%** and **+5%** to adjust local progress.
 - Use **Status** to cycle through to-read, currently-reading, read, and did-not-finish.
-- Use **Rating** to cycle from 0 to 5 stars.
-- Hardware keys: Up/Down or Prev/Next navigates; OK opens a book or changes its status; Left/Right or Minus/Plus adjusts progress; Menu opens sorting; Back returns.
+- Use **-0.25** and **+0.25** to decrease or increase the rating. Values stop at 0 and 5 rather than wrapping.
+- Use **Review** to open the line-based editor. Tap a line to edit it, **Add line** to append a paragraph or blank line, and **Delete line** to remove the selected line. **Save** stores the review atomically; **Cancel** or hardware **Back** discards all edits made in that editor session. The limit is 8191 UTF-8 bytes.
+- Drag vertically to scroll long lists. Hardware **Up/Down** or **Prev/Next** also navigates the library, Sync preview, and review lines.
+- On a book's details, hardware **Up/Down** decreases/increases the rating by 0.25, **Left/Right** or **Minus/Plus** adjusts progress, **OK** changes status, and **Menu** opens the review editor. In the review editor, **OK** edits a line, **Plus** adds a line, **Minus** deletes a line, and **Menu** saves. **Back** returns or cancels.
+
+InkView's system keyboard edits one line at a time, so the review editor deliberately represents paragraphs as separate lines. Reviews are plain text: bold, italic, spoilers, and other rich-text controls are not supported.
 
 Data is saved atomically to:
 
@@ -136,6 +142,10 @@ Data is saved atomically to:
 
 **Important:** StoryGraph's bulk importer accepts Goodreads-format CSV, not live progress. Percentage progress remains in the local backup and is not uploaded. `Date Read` is exported only for books marked read. Review the import preview carefully because bulk imports can create duplicates or change reading data.
 
+The upload file keeps StoryGraph's required **22 Goodreads headings exactly unchanged**. `My Rating` receives the local rating and `My Review` receives the plain-text review, including newlines. Fractional values such as `4.25` are exported exactly; the app does not silently round them. StoryGraph's official bulk-import documentation does not confirm whether its importer accepts fractional values, so **check the actual import preview before confirming**. If whole stars are required, set whole-star ratings before exporting.
+
+Moods, pace, character questions, content warnings, tags beyond the existing Bookshelves mapping, and rich-text formatting are not new upload columns: the official Goodreads bulk-import documentation provides no exact-heading mapping for those StoryGraph-specific controls. The separate full backup remains the file that preserves all local app fields; do not upload that backup as the Goodreads import file.
+
 Test the round trip with `tests/fixtures/storygraph-export.csv` before using a personal library export. CSV exports contain personal reading data; do not commit them.
 
 ## Build
@@ -146,7 +156,7 @@ Test the round trip with `tests/fixtures/storygraph-export.csv` before using a p
 ./pb test
 ```
 
-The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, ISBN checksums, ASIN/UID rejection, local-progress preservation, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports. The UI suite uses a small InkView stub to tap every main button, navigate folders, and verify foreground activation, panel disabling, repaint handling, and event return values.
+The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, quarter-step rating adjustment and bounds, ISBN checksums, ASIN/UID rejection, local-progress and review preservation, the exact 22-column upload header, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports. The UI suite uses a small InkView stub to tap every main button, navigate folders, drag lists in both directions, suppress taps after drags, adjust ratings, edit and cancel multiline reviews, and verify foreground activation, panel disabling, repaint handling, persistence, and event return values.
 
 ### InkView header check
 
@@ -232,16 +242,17 @@ CLI=build-host/pocketbook-storygraph-cli
 2. Confirm the app launches from **Applications**, the controls are not clipped, and tapping each of **Sync, Search, Sort, Import, Export, and Add** produces a visible response.
 3. Add a manual book, close the app, reopen it, and confirm it persists.
 4. Import the fixture and verify all three valid rows appear; the blank-title row is skipped.
-5. Change progress, status, and rating; close and reopen to verify persistence.
-6. Import the same fixture again and confirm newer local values and PocketBook link fields are preserved.
-7. Search by title, author, and ISBN; clear the search and try every sort order, confirming that each selected row opens the correct book.
-8. Open and resume the app without tapping **Sync**; confirm that no scan or sync preview starts.
-9. Tap **Sync**, review the detected additions/updates/missing rows, then choose **Cancel**. Confirm that nothing changed.
-10. Run **Sync** again and choose **Apply sync** with every missing-book box unticked. Confirm the expected local additions/progress changes and that every missing record remains.
-11. Only after another backup, use a disposable test record to verify one ticked deletion. Confirm that only the app's local record is erased; the PocketBook book and library database must remain unchanged.
-12. Close and reopen the app to verify sync results persist and that no automatic scan occurs.
-13. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress and PocketBook link fields survive.
-14. Test touch and hardware Back/Home/Menu/OK behavior. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview.
+5. Change progress, status, and rating in both directions; verify the 0 and 5 bounds, then close and reopen to verify persistence.
+6. Drag the library and Sync preview in both directions and confirm that releasing a drag does not open a row. Add, edit, and cancel a multiline review; then save one and verify it after reopening.
+7. Import the same fixture again and confirm newer local values, reviews, and PocketBook link fields are preserved.
+8. Search by title, author, and ISBN; clear the search and try every sort order, confirming that each selected row opens the correct book.
+9. Open and resume the app without tapping **Sync**; confirm that no scan or sync preview starts.
+10. Tap **Sync**, review the detected additions/updates/missing rows, then choose **Cancel**. Confirm that nothing changed.
+11. Run **Sync** again and choose **Apply sync** with every missing-book box unticked. Confirm the expected local additions/progress changes and that every missing record remains.
+12. Only after another backup, use a disposable test record to verify one ticked deletion. Confirm that only the app's local record is erased; the PocketBook book and library database must remain unchanged.
+13. Close and reopen the app to verify sync results persist and that no automatic scan occurs.
+14. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress, reviews, and PocketBook link fields survive.
+15. Test touch and hardware Back/Home/Menu/OK behavior. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview, including whether its importer accepts your fractional ratings and multiline plain-text reviews.
 
 If the binary does not launch or the firmware database format is rejected, delete the app binary and use a build linked against the exact staged `U710_6.11.2124` firmware libraries. Do not replace firmware files. Physical Era Lite testing is still required for the actual explorer schema, WAL behavior, progress values, and InkView layout.
 
