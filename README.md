@@ -2,12 +2,36 @@
 
 A native C/InkView reading tracker for PocketBook, designed for the **PocketBook Era Lite (U710)**. It does not use KOReader, requires no jailbreak, stores no StoryGraph credentials, and makes no network requests.
 
+Use it to import a StoryGraph library CSV, search and sort books, update reading status, progress, and ratings offline, and export updated files for manual import back into StoryGraph. It does not detect which book is currently open in PocketBook's reader; you select the book within this app.
+
 ## Current status
 
 - Host CSV/library tests pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
 - The UI compiles against the public InkView headers.
 - A 32-bit ARM soft-float EABI executable links successfully against the public PocketBook B288 SDK's `libinkview.so`; its only versioned glibc reference is `GLIBC_2.4`.
 - **Exact U710 firmware 6.11.2124 linking and on-device behavior are not yet verified.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
+
+## Download and install (test build)
+
+The current PR branch contains a ready-to-test binary; you do not need to compile it:
+
+- **[Open `pocketbook-storygraph.app` on GitHub](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/pocketbook-storygraph.app)** and choose **Download raw file**.
+- **[View the SHA-256 checksum](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/SHA256SUMS)**. From a source checkout, verify it with `sha256sum -c dist/SHA256SUMS`.
+
+Before installing, back up your device. This is an ARM soft-float test build for the Era Lite U710 family, made with the public B288 SDK; exact compatibility with firmware 6.11.2124 has not been confirmed.
+
+1. Connect the Era Lite over USB and open its `applications` folder. Create that folder if it does not exist.
+2. Copy the downloaded file into it with the exact name `pocketbook-storygraph.app`.
+3. If your computer requires it, mark the file executable. For example, adjust the mount path and run:
+
+   ```sh
+   chmod 755 /run/media/$USER/PocketBook/applications/pocketbook-storygraph.app
+   ```
+
+4. Eject the device safely, then open **Applications → pocketbook-storygraph**.
+5. Test with [the synthetic CSV fixture](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/tests/fixtures/storygraph-export.csv) before importing a personal library or uploading anything back to StoryGraph.
+
+If the app does not launch, delete `applications/pocketbook-storygraph.app`; do not replace or modify firmware files. The full verification checklist is below.
 
 ## Features
 
@@ -103,6 +127,14 @@ The output is:
 ```text
 build-arm-sdk/pocketbook-storygraph.app
 ```
+
+To regenerate the downloadable artifact and its checksum as well:
+
+```sh
+./pb package
+```
+
+That writes `dist/pocketbook-storygraph.app` and `dist/SHA256SUMS`.
 
 `./pb setup` makes a shallow clone of the public `pocketbook/SDK_6.3.0` repository, branch `6.5`. To use an existing SDK checkout instead:
 

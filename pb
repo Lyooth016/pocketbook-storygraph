@@ -12,6 +12,7 @@ usage() {
     printf '  ./pb test               Build and run host tests\n'
     printf '  ./pb syntax             Check the UI against InkView headers\n'
     printf '  ./pb build              Build the ARM InkView app\n'
+    printf '  ./pb package            Build and checksum the installable dist binary\n'
     printf '  ./pb install DIR        Install into a USB-mounted device\n'
     printf '  ./pb clean              Remove generated build directories\n'
 }
@@ -44,6 +45,15 @@ syntax() {
         -I"$ROOT/src" "$ROOT/src/ui.c" "$ROOT/src/app_main.c"
 }
 
+package_app() {
+    "$ROOT/tools/build-arm-sdk.sh"
+    mkdir -p "$ROOT/dist"
+    cp "$APP" "$ROOT/dist/pocketbook-storygraph.app"
+    chmod 755 "$ROOT/dist/pocketbook-storygraph.app"
+    (cd "$ROOT" && sha256sum dist/pocketbook-storygraph.app > dist/SHA256SUMS)
+    printf 'Packaged %s\n' "$ROOT/dist/pocketbook-storygraph.app"
+}
+
 install_app() {
     destination=${1:-}
     if [ -z "$destination" ] || [ ! -d "$destination" ]; then
@@ -73,6 +83,9 @@ case ${1:-} in
         ;;
     build)
         "$ROOT/tools/build-arm-sdk.sh"
+        ;;
+    package)
+        package_app
         ;;
     install)
         shift
