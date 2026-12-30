@@ -73,4 +73,12 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         NAME storygraph-pocketbook-tests
         COMMAND storygraph-pocketbook-tests "${CMAKE_CURRENT_BINARY_DIR}/pocketbook-fixture.db"
     )
+    add_executable(storygraph-ui-tests tests/test_ui_events.c)
+    target_include_directories(storygraph-ui-tests PRIVATE
+        "${CMAKE_SOURCE_DIR}/tests/fake_inkview"
+        "${CMAKE_SOURCE_DIR}/src"
+    )
+    target_link_libraries(storygraph-ui-tests PRIVATE storygraph_core)
+    target_compile_options(storygraph-ui-tests PRIVATE -Wall -Wextra -Wpedantic -Werror)
+    add_test(NAME storygraph-ui-tests COMMAND storygraph-ui-tests)
 endif()

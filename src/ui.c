@@ -16,10 +16,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #define UI_PATH_MAX 1024
 #define UI_NAME_MAX 256
 #define UI_MAX_CSV_FILES 32
+#define UI_MAX_DIRECTORIES 64
 #define UI_TITLE_HEIGHT 92
 #define UI_ROW_HEIGHT 112
 #define UI_TOOLBAR_HEIGHT 96
@@ -74,6 +76,9 @@ static PickerMode picker_mode;
 static char csv_names[UI_MAX_CSV_FILES][UI_NAME_MAX];
 static int csv_name_count;
 static imenu csv_menu[UI_MAX_CSV_FILES + 1];
+static char directory_names[UI_MAX_DIRECTORIES][UI_NAME_MAX];
+static int directory_name_count;
+static imenu directory_menu[UI_MAX_DIRECTORIES + 4];
 static char keyboard_buffer[512];
 static char new_title[UI_NAME_MAX];
 static char search_query[UI_NAME_MAX];
@@ -824,7 +829,7 @@ static void show_csv_files(const char *directory)
     struct dirent *entry;
     int index;
     if (dir == NULL) {
-        snprintf(dialog_text, sizeof(dialog_text), "Cannot open %s: %s", directory, strerror(errno));
+        snprintf(dialog_text, sizeof(dialog_text), "Cannot open %.400s: %.80s", directory, strerror(errno));
         show_error(dialog_text);
         return;
     }
@@ -861,7 +866,13 @@ static void import_csv(int index)
     if (index < 0 || index >= csv_name_count) {
         return;
     }
-    snprintf(path, sizeof(path), "%s/%s", selected_directory, csv_names[index]);
+    {
+        int written = snprintf(path, sizeof(path), "%s/%s", selected_directory, csv_names[index]);
+        if (written < 0 || (size_t)written >= sizeof(path)) {
+            show_error("The CSV file path is too long");
+            return;
+        }
+    }
     csv_table_init(&table);
     if (csv_parse_file(path, &table, error, sizeof(error)) != 0) {
         show_error(error);
@@ -933,12 +944,105 @@ static void directory_chosen(char *path)
     }
 }
 
+static int load_directory_names(void)
+{
+    DIR *directory = opendir(picker_directory);
+    struct dirent *entry;
+    if (directory == NULL) {
+        snprintf(dialog_text, sizeof(dialog_text), "Cannot open %.400s: %.80s", picker_directory, strerror(errno));
+        show_error(dialog_text);
+        return -1;
+    }
+    directory_name_count = 0;
+    while ((entry = readdir(directory)) != NULL && directory_name_count < UI_MAX_DIRECTORIES) {
+        char path[UI_PATH_MAX];
+        struct stat info;
+        int is_directory;
+        if (entry->d_name[0] == '.') {
+            continue;
+        }
+        is_directory = entry->d_type == DT_DIR;
+        if (entry->d_type == DT_UNKNOWN) {
+            int written = snprintf(path, sizeof(path), "%s/%s", picker_directory, entry->d_name);
+            if (written < 0 || (size_t)written >= sizeof(path)) {
+                continue;
+            }
+            is_directory = stat(path, &info) == 0 && S_ISDIR(info.st_mode);
+        }
+        if (is_directory) {
+            snprintf(directory_names[directory_name_count], UI_NAME_MAX, "%s", entry->d_name);
+            ++directory_name_count;
+        }
+    }
+    closedir(directory);
+    qsort(directory_names, (size_t)directory_name_count, UI_NAME_MAX, compare_names);
+    return 0;
+}
+
+static void show_directory_picker(void);
+
+static void directory_menu_selected(int index)
+{
+    if (index == 0) {
+        directory_chosen(picker_directory);
+        return;
+    }
+    if (index == 1) {
+        char *slash;
+        if (strcmp(picker_directory, "/") != 0) {
+            slash = strrchr(picker_directory, '/');
+            if (slash != NULL) {
+                if (slash == picker_directory) {
+                    picker_directory[1] = '\0';
+                } else {
+                    *slash = '\0';
+                }
+            }
+        }
+        show_directory_picker();
+        return;
+    }
+    if (index >= 2 && index - 2 < directory_name_count) {
+        size_t length = strlen(picker_directory);
+        int written = snprintf(picker_directory + length, sizeof(picker_directory) - length,
+                               "/%s", directory_names[index - 2]);
+        if (written < 0 || (size_t)written >= sizeof(picker_directory) - length) {
+            show_error("The folder path is too long");
+            return;
+        }
+        show_directory_picker();
+    }
+}
+
+static void show_directory_picker(void)
+{
+    int index;
+    if (load_directory_names() != 0) {
+        return;
+    }
+    memset(directory_menu, 0, sizeof(directory_menu));
+    directory_menu[0].type = ITEM_HEADER;
+    directory_menu[0].index = -1;
+    directory_menu[0].text = picker_directory;
+    directory_menu[1].type = ITEM_ACTIVE;
+    directory_menu[1].index = 0;
+    directory_menu[1].text = "Use this folder";
+    directory_menu[2].type = ITEM_ACTIVE;
+    directory_menu[2].index = 1;
+    directory_menu[2].text = "..";
+    for (index = 0; index < directory_name_count; ++index) {
+        directory_menu[index + 3].type = ITEM_ACTIVE;
+        directory_menu[index + 3].index = (short)(index + 2);
+        directory_menu[index + 3].text = directory_names[index];
+    }
+    OpenMenu(directory_menu, 1, 0, 0, directory_menu_selected);
+}
+
 static void choose_directory(PickerMode mode)
 {
     picker_mode = mode;
     snprintf(picker_directory, sizeof(picker_directory), "%s", FLASHDIR);
-    OpenDirectorySelector(mode == PICK_IMPORT ? "Folder containing StoryGraph CSV" : "Export folder",
-                          picker_directory, sizeof(picker_directory), directory_chosen);
+    show_directory_picker();
 }
 
 static void add_keyboard(char *text);
@@ -1069,11 +1173,85 @@ static void detail_pointer(int x, int y)
     }
 }
 
+static int handle_keypress(int key)
+{
+    if (key == IV_KEY_POWER) {
+        return 0;
+    }
+    if (key == IV_KEY_HOME) {
+        CloseApp();
+        return 1;
+    }
+    if (key == IV_KEY_BACK) {
+        if (screen == SCREEN_DETAIL) {
+            screen = SCREEN_LIBRARY;
+            draw_library();
+        } else if (screen == SCREEN_SYNC) {
+            cancel_sync();
+        } else {
+            CloseApp();
+        }
+        return 1;
+    }
+    if (screen == SCREEN_SYNC) {
+        if (key == IV_KEY_UP || key == IV_KEY_PREV) {
+            move_sync_selection(-1);
+            return 1;
+        }
+        if (key == IV_KEY_DOWN || key == IV_KEY_NEXT) {
+            move_sync_selection(1);
+            return 1;
+        }
+        if (key == IV_KEY_OK) {
+            toggle_sync_missing();
+            return 1;
+        }
+        return 0;
+    }
+    if (screen == SCREEN_LIBRARY) {
+        if (key == IV_KEY_UP || key == IV_KEY_PREV) {
+            move_selection(-1);
+            return 1;
+        }
+        if (key == IV_KEY_DOWN || key == IV_KEY_NEXT) {
+            move_selection(1);
+            return 1;
+        }
+        if (key == IV_KEY_MENU) {
+            start_sort();
+            return 1;
+        }
+        if (key == IV_KEY_OK && view.count > 0) {
+            screen = SCREEN_DETAIL;
+            draw_detail();
+            return 1;
+        }
+        return 0;
+    }
+    if (key == IV_KEY_MINUS || key == IV_KEY_LEFT) {
+        update_selected(0);
+        return 1;
+    }
+    if (key == IV_KEY_PLUS || key == IV_KEY_RIGHT) {
+        update_selected(1);
+        return 1;
+    }
+    if (key == IV_KEY_OK) {
+        update_selected(2);
+        return 1;
+    }
+    return 0;
+}
+
 static int main_handler(int type, int par1, int par2)
 {
     char error[256];
     switch (type) {
     case EVT_INIT:
+        if (MultitaskingSupported()) {
+            SetActiveTask(GetCurrentTask(), 0);
+        }
+        SetPanelType(PANEL_DISABLED);
         title_font = OpenFont(DEFAULTFONTB, 38, 1);
         body_font = OpenFont(DEFAULTFONT, 27, 1);
         small_font = OpenFont(DEFAULTFONT, 21, 1);
@@ -1094,11 +1272,16 @@ static int main_handler(int type, int par1, int par2)
         if (storage_load(storage_path, &library, error, sizeof(error)) != 0) {
             show_error(error);
         }
-        break;
+        return 1;
 
     case EVT_SHOW:
+    case EVT_REPAINT:
         draw();
-        break;
+        return 1;
+
+    case EVT_POINTERDOWN:
+    case EVT_POINTERCANCEL:
+        return 1;
 
     case EVT_POINTERUP:
         if (screen == SCREEN_DETAIL) {
@@ -1108,49 +1291,10 @@ static int main_handler(int type, int par1, int par2)
         } else {
             library_pointer(par1, par2);
         }
-        break;
+        return 1;
 
     case EVT_KEYPRESS:
-        if (par1 == IV_KEY_HOME) {
-            CloseApp();
-        } else if (par1 == IV_KEY_BACK) {
-            if (screen == SCREEN_DETAIL) {
-                screen = SCREEN_LIBRARY;
-                draw_library();
-            } else if (screen == SCREEN_SYNC) {
-                cancel_sync();
-            } else {
-                CloseApp();
-            }
-        } else if (screen == SCREEN_SYNC) {
-            if (par1 == IV_KEY_UP || par1 == IV_KEY_PREV) {
-                move_sync_selection(-1);
-            } else if (par1 == IV_KEY_DOWN || par1 == IV_KEY_NEXT) {
-                move_sync_selection(1);
-            } else if (par1 == IV_KEY_OK) {
-                toggle_sync_missing();
-            }
-        } else if (screen == SCREEN_LIBRARY) {
-            if (par1 == IV_KEY_UP || par1 == IV_KEY_PREV) {
-                move_selection(-1);
-            } else if (par1 == IV_KEY_DOWN || par1 == IV_KEY_NEXT) {
-                move_selection(1);
-            } else if (par1 == IV_KEY_MENU) {
-                start_sort();
-            } else if (par1 == IV_KEY_OK && view.count > 0) {
-                screen = SCREEN_DETAIL;
-                draw_detail();
-            }
-        } else {
-            if (par1 == IV_KEY_MINUS || par1 == IV_KEY_LEFT) {
-                update_selected(0);
-            } else if (par1 == IV_KEY_PLUS || par1 == IV_KEY_RIGHT) {
-                update_selected(1);
-            } else if (par1 == IV_KEY_OK) {
-                update_selected(2);
-            }
-        }
-        break;
+        return handle_keypress(par1);
 
     case EVT_EXIT:
         clear_sync();
@@ -1168,9 +1312,11 @@ static int main_handler(int type, int par1, int par2)
         if (bold_font != NULL) {
             CloseFont(bold_font);
         }
-        break;
+        return 1;
+
+    default:
+        return 0;
     }
-    return 0;
 }
 
 int storygraph_ui_run(void)

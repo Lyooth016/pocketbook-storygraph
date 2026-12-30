@@ -6,11 +6,12 @@ Use it to import a StoryGraph library CSV, search and sort books, update reading
 
 ## Current status
 
-- Host CSV/library tests pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
+- All 4 host suites pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
 - PocketBook sync tests use a synthetic SQLite WAL database and verify read-only source data, matching, progress, additions, and checked versus unchecked deletion.
-- The UI compiles against the public InkView headers.
-- A 32-bit ARM soft-float EABI executable links successfully against the public PocketBook B288 SDK's `libinkview.so`; its only versioned glibc reference is `GLIBC_2.4`. SQLite is bundled, so no firmware `libsqlite3` is required.
-- **Exact U710 firmware 6.11.2124 database schema, linking, and on-device behavior are not yet verified.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
+- UI event tests simulate taps on all six main buttons, folder navigation, panel disabling, foreground activation, and handled-event return values.
+- The UI compiles against both the public 6.5 and versioned 6.11 B288 InkView headers.
+- The test executable links against the 6.11 B288 `libinkview.so`; every InkView symbol used by the app resolves against that library. Its only versioned glibc reference is `GLIBC_2.4`. SQLite is bundled, so no firmware `libsqlite3` is required.
+- **The screenshots confirm that U710.6.11.2124 launches and draws the previous build. The corrected input build and the actual explorer schema still require on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
 
 ## Download and install (test build)
 
@@ -19,7 +20,9 @@ The current PR branch contains a ready-to-test binary; you do not need to compil
 - **[Open `pocketbook-storygraph.app` on GitHub](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/pocketbook-storygraph.app)** and choose **Download raw file**.
 - **[View the SHA-256 checksum](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/SHA256SUMS)**. From a source checkout, verify it with `sha256sum -c dist/SHA256SUMS`.
 
-Before installing, back up your device. This is an ARM soft-float test build for the Era Lite U710 family, made with the public B288 SDK; exact compatibility with firmware 6.11.2124 has not been confirmed.
+Before installing, back up your device. This is an ARM soft-float test build for the Era Lite U710 family, linked against the 6.11 B288 InkView reference library; on-device behavior still needs confirmation.
+
+**When replacing an earlier test build, close the app completely from PocketBook's task manager first.** Otherwise, launching it again can reactivate the old process instead of the replaced file.
 
 1. Connect the Era Lite over USB and open its `applications` folder. Create that folder if it does not exist.
 2. Copy the downloaded file into it with the exact name `pocketbook-storygraph.app`.
@@ -143,7 +146,7 @@ Test the round trip with `tests/fixtures/storygraph-export.csv` before using a p
 ./pb test
 ```
 
-The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, ISBN checksums, ASIN/UID rejection, local-progress preservation, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports.
+The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, ISBN checksums, ASIN/UID rejection, local-progress preservation, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports. The UI suite uses a small InkView stub to tap every main button, navigate folders, and verify foreground activation, panel disabling, repaint handling, and event return values.
 
 ### InkView header check
 
@@ -179,7 +182,18 @@ That writes `dist/pocketbook-storygraph.app` and `dist/SHA256SUMS`.
 PB_SDK_ROOT=/path/to/SDK-B288 ./pb build
 ```
 
-The build uses the SDK's ARM compiler, ARMv7-A/NEON flags, soft-float EABI, and its `libinkview.so`. The SDK has its own license; it is not vendored into this repository. The public-domain SQLite 3.53.4 amalgamation is vendored under `vendor/sqlite/` and compiled into the app, avoiding a dependency on the reader's SQLite library.
+To check or link against a specific firmware's InkView files instead, set `PB_INKVIEW_INCLUDE_DIR` to the directory containing `inkview.h` and `PB_INKVIEW_DIR` to the directory containing `libinkview.so`:
+
+```sh
+PB_SDK_ROOT=/path/to/SDK-B288 \
+PB_INKVIEW_INCLUDE_DIR=/path/to/inkview-6.11/include \
+PB_INKVIEW_DIR=/path/to/inkview-6.11/lib \
+  ./pb package
+```
+
+`PB_INKVIEW_INCLUDE_DIR` also works with `./pb syntax`. Third-party InkView headers are included as system headers so their deprecation notices do not hide warnings in the app's own code.
+
+The build uses the SDK's ARM compiler, ARMv7-A/NEON flags, and soft-float EABI. The SDK and firmware libraries have their own licenses and are not vendored into this repository. The public-domain SQLite 3.53.4 amalgamation is vendored under `vendor/sqlite/` and compiled into the app, avoiding a dependency on the reader's SQLite library. Import and export use an in-app `OpenMenu` folder picker because `OpenDirectorySelector` was removed after InkView 6.5.
 
 ### Install over USB
 
@@ -215,7 +229,7 @@ CLI=build-host/pocketbook-storygraph-cli
 ## Era Lite verification checklist
 
 1. Back up the device and the app's `library.csv`, and test with the synthetic fixture first.
-2. Confirm the app launches from **Applications** and all six main buttons and the sync preview are not clipped.
+2. Confirm the app launches from **Applications**, the controls are not clipped, and tapping each of **Sync, Search, Sort, Import, Export, and Add** produces a visible response.
 3. Add a manual book, close the app, reopen it, and confirm it persists.
 4. Import the fixture and verify all three valid rows appear; the blank-title row is skipped.
 5. Change progress, status, and rating; close and reopen to verify persistence.

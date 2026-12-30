@@ -4,6 +4,7 @@ set -eu
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SDK_REPO="$ROOT/sdk/SDK_6.3.0"
 SDK_ROOT=${PB_SDK_ROOT:-"$SDK_REPO/SDK-B288"}
+INKVIEW_INCLUDE_DIR=${PB_INKVIEW_INCLUDE_DIR:-"$SDK_ROOT/usr/arm-obreey-linux-gnueabi/sysroot/usr/local/include"}
 APP="$ROOT/build-arm-sdk/pocketbook-storygraph.app"
 
 usage() {
@@ -36,12 +37,12 @@ test_host() {
 }
 
 syntax() {
-    if [ ! -f "$SDK_ROOT/usr/arm-obreey-linux-gnueabi/sysroot/usr/local/include/inkview.h" ]; then
-        printf 'InkView headers not found; run ./pb setup first\n' >&2
+    if [ ! -f "$INKVIEW_INCLUDE_DIR/inkview.h" ]; then
+        printf 'InkView headers not found under %s\n' "$INKVIEW_INCLUDE_DIR" >&2
         exit 1
     fi
     ${HOST_CC:-cc} -std=c11 -Wall -Wextra -Werror -fsyntax-only \
-        -I"$SDK_ROOT/usr/arm-obreey-linux-gnueabi/sysroot/usr/local/include" \
+        -isystem "$INKVIEW_INCLUDE_DIR" \
         -I"$ROOT/src" "$ROOT/src/ui.c" "$ROOT/src/app_main.c"
 }
 
