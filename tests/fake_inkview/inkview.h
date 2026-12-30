@@ -65,6 +65,7 @@ int ScreenWidth(void);
 int ScreenHeight(void);
 void ClearScreen(void);
 void FullUpdate(void);
+void PartialUpdate(int x, int y, int w, int h);
 void FillArea(int x, int y, int w, int h, int color);
 void DrawRect(int x, int y, int w, int h, int color);
 void DrawLine(int x1, int y1, int x2, int y2, int color);

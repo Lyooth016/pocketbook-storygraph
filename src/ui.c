@@ -270,7 +270,7 @@ static int selected_position(size_t *position)
     return 0;
 }
 
-static void draw_library(void)
+static void draw_library_refresh(int scroll_refresh)
 {
     int width = ScreenWidth();
     int margin = width / 16;
@@ -357,7 +357,22 @@ static void draw_library(void)
     for (row = 0; row < UI_MAIN_BUTTON_COUNT; ++row) {
         draw_button(main_button_rect(row), labels[row]);
     }
-    FullUpdate();
+    if (scroll_refresh) {
+        PartialUpdate(0, UI_TITLE_HEIGHT, width,
+                      ScreenHeight() - UI_TITLE_HEIGHT - UI_TOOLBAR_HEIGHT);
+    } else {
+        FullUpdate();
+    }
+}
+
+static void draw_library(void)
+{
+    draw_library_refresh(0);
+}
+
+static void draw_library_scrolled(void)
+{
+    draw_library_refresh(1);
 }
 
 static void draw_detail(void)
@@ -781,7 +796,7 @@ static void move_selection(int delta)
     if (position >= top_book + (size_t)visible) {
         top_book = position - (size_t)visible + 1;
     }
-    draw_library();
+    draw_library_scrolled();
 }
 
 static char *review_duplicate(const char *text, size_t length)
@@ -1911,7 +1926,9 @@ static void pointer_move(int x, int y)
         review_top = new_top;
         review_selected = new_top;
     }
-    draw();
+    if (screen != SCREEN_LIBRARY) {
+        draw();
+    }
 }
 
 static int main_handler(int type, int par1, int par2)
@@ -1950,6 +1967,10 @@ static int main_handler(int type, int par1, int par2)
 
     case EVT_SHOW:
     case EVT_REPAINT:
+        if (pointer_active && pointer_dragged && screen == SCREEN_LIBRARY &&
+            pointer_screen == SCREEN_LIBRARY) {
+            return 1;
+        }
         draw();
         return 1;
 
@@ -1962,15 +1983,26 @@ static int main_handler(int type, int par1, int par2)
         pointer_move(par1, par2);
         return 1;
 
-    case EVT_POINTERCANCEL:
+    case EVT_POINTERCANCEL: {
+        int refresh_library = pointer_dragged && screen == SCREEN_LIBRARY &&
+                              pointer_screen == SCREEN_LIBRARY;
         pointer_active = 0;
         pointer_dragged = 0;
+        if (refresh_library) {
+            draw_library_scrolled();
+        }
         return 1;
+    }
 
-    case EVT_POINTERUP:
+    case EVT_POINTERUP: {
+        int refresh_library = pointer_dragged && screen == SCREEN_LIBRARY &&
+                              pointer_screen == SCREEN_LIBRARY;
         if (pointer_dragged || (pointer_active && screen != pointer_screen)) {
             pointer_active = 0;
             pointer_dragged = 0;
+            if (refresh_library) {
+                draw_library_scrolled();
+            }
             return 1;
         }
         pointer_active = 0;
@@ -1985,6 +2017,7 @@ static int main_handler(int type, int par1, int par2)
             library_pointer(par1, par2);
         }
         return 1;
+    }
 
     case EVT_KEYPRESS:
         return handle_keypress(par1);

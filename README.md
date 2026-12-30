@@ -8,10 +8,11 @@ Use it to import a StoryGraph library CSV, search and sort books, update reading
 
 - All 4 host suites pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
 - PocketBook sync tests use a synthetic SQLite WAL database and verify read-only source data, matching, progress, additions, and checked versus unchecked deletion.
-- UI event tests simulate realistic DOWN/UP taps on all six main buttons, touch dragging in both directions, drag-versus-tap suppression, whole-star and fraction rating dropdowns, review-pane taps, multiline review editing, keyboard cancellation, and local save/reload.
+- UI event tests simulate realistic DOWN/UP taps on all six main buttons, touch dragging in both directions, drag-versus-tap suppression, whole-star and fraction rating dropdowns, review-pane taps, multiline review editing, keyboard cancellation, and local save/reload. Refresh tests prove that library drags cause no full or partial refresh until pointer-up, then exactly one non-flashing partial update.
 - The UI compiles against both the public 6.5 and versioned 6.11 B288 InkView headers.
 - The test executable links against the 6.11 B288 `libinkview.so`; every InkView symbol used by the app resolves against that library. Its only versioned glibc reference is `GLIBC_2.4`. SQLite is bundled, so no firmware `libsqlite3` is required.
-- **U710.6.11.2124 launched earlier builds and their corrected input handling was confirmed on-device. The latest rating-dropdown and review-input build still requires on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
+- The generated launcher BMPs match the community reference's 106×128, 8-bit header, palette, and file size exactly. Launcher behavior on 6.11.2124 remains unconfirmed.
+- **U710.6.11.2124 launched earlier builds and their corrected input handling was confirmed on-device. The latest low-refresh scrolling and optional launcher-icon build still requires on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
 
 ## Download and install (test build)
 
@@ -37,6 +38,17 @@ Before installing, back up your device. This is an ARM soft-float test build for
 
 If the app does not launch, delete `applications/pocketbook-storygraph.app`; do not replace or modify firmware files. The full verification checklist is below.
 
+## Optional launcher icon
+
+An original open-book-and-star icon is available in normal and focused variants:
+
+- **[View the icon preview](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/icons/preview.png)**
+- **[Download the normal BMP](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/icons/pocketbook-storygraph.bmp)**
+- **[Download the focused BMP](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/icons/pocketbook-storygraph_f.bmp)**
+- **[Read the installation and `view.json` instructions](https://github.com/Lyooth016/pocketbook-storygraph/blob/vibe/era-lite-csv-e2a6f2/dist/icons/README.md)**
+
+The icon is optional and is not embedded in the app binary. Installation requires copying both 106×128, 8-bit BMP files to `applications/icons/` and carefully merging the supplied entry into the **existing** `system/config/desktop/view.json`. Back up that file first. The method comes from community documentation tested on Era firmware 6.8; **6.11.2124 compatibility must be tested on your device**. The app never edits launcher configuration itself.
+
 ## Features
 
 - Import a StoryGraph library CSV export.
@@ -45,6 +57,7 @@ If the app does not launch, delete `applications/pocketbook-storygraph.app`; do 
 - Track status, percentage progress, and 0-5 ratings locally with separate whole-star and fraction dropdowns.
 - Write and edit multiline plain-text reviews with tappable editing areas and explicit Save and Cancel controls.
 - Drag to scroll the library, Sync preview, and review lines without triggering a tap when the drag ends.
+- Library dragging defers redraw until release, then uses one non-flashing partial update instead of a full-screen flash for every row. Hardware library navigation also uses partial updates.
 - Sync from PocketBook only when **Sync** is tapped, with a review preview and default-unchecked deletion boxes.
 - Search titles, authors, and ISBN/UID values, with five sorting orders.
 - Add books manually by title and author.
@@ -108,7 +121,7 @@ The importer requires the StoryGraph `Title`, `Authors`, and `Read Status` heade
 - Use the **Stars** dropdown to choose 0-5 whole stars and the **Fraction** dropdown to choose 0, .25, .5, or .75. Changing one preserves the other where possible; the combined rating is capped at 5 rather than wrapping.
 - Tap the review area on the details screen, or use **Review**, to open the line-based editor. Tap a line to edit it, tap empty space or **Add line** to append a paragraph or blank line, and **Delete line** to remove the selected line. **Save** stores the review atomically; **Cancel** or hardware **Back** discards all edits made in that editor session.
 - Reviews are limited to 8191 UTF-8 bytes in total and 511 UTF-8 bytes per editable line. A longer imported line is preserved and rejected for editing rather than truncated; delete and replace that line if you need to change it.
-- Drag vertically to scroll long lists. Hardware **Up/Down** or **Prev/Next** also navigates the library, Sync preview, and review lines.
+- Drag vertically to scroll long lists. Hardware **Up/Down** or **Prev/Next** also navigates the library, Sync preview, and review lines. **Library drags do not refresh while your finger moves**: the list redraws once when you release, using a non-flashing `PartialUpdate` for the list area. This replaces the previous full-screen flash on every row. Partial updates can accumulate ghosting; open a book and return to the library for a full cleaning refresh if needed.
 - On a book's details, hardware **Up** opens the whole-star dropdown and **Down** opens the fraction dropdown. **Left/Right** or **Minus/Plus** adjusts progress, **OK** changes status, and **Menu** opens the review editor. In the review editor, **OK** edits a line, **Plus** adds a line, **Minus** deletes a line, and **Menu** saves. **Back** returns or cancels.
 
 InkView's system keyboard edits one line at a time, so the review editor deliberately represents paragraphs as separate lines. Reviews are plain text: bold, italic, spoilers, and other rich-text controls are not supported.
@@ -157,7 +170,7 @@ Test the round trip with `tests/fixtures/storygraph-export.csv` before using a p
 ./pb test
 ```
 
-The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, exact quarter-step rating setting and bounds, ISBN checksums, ASIN/UID rejection, local-progress and review preservation, the exact 22-column upload header, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports. The UI suite uses a small InkView stub to send realistic DOWN/UP taps, navigate folders and rating menus, drag lists in both directions, suppress taps after drags, tap review panes and empty space, enforce review-line limits without truncation, edit and cancel multiline reviews, and verify foreground activation, panel disabling, repaint handling, persistence, and event return values.
+The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, exact quarter-step rating setting and bounds, ISBN checksums, ASIN/UID rejection, local-progress and review preservation, the exact 22-column upload header, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports. The UI suite uses a small InkView stub to send realistic DOWN/UP taps, navigate folders and rating menus, drag lists in both directions, suppress taps after drags, tap review panes and empty space, enforce review-line limits without truncation, edit and cancel multiline reviews, and verify foreground activation, panel disabling, repaint handling, persistence, and event return values. Refresh assertions reject any full or partial update during a library drag or repaint, require exactly one correctly bounded partial update on release, and verify partial rather than full refreshes for hardware navigation.
 
 ### InkView header check
 
@@ -185,7 +198,15 @@ To regenerate the downloadable artifact and its checksum as well:
 ./pb package
 ```
 
-That writes `dist/pocketbook-storygraph.app` and `dist/SHA256SUMS`.
+That writes `dist/pocketbook-storygraph.app` and `dist/SHA256SUMS`. The checksum file covers the app and all files in `dist/icons/`.
+
+To regenerate the original launcher icon pair and preview using only Python's standard library:
+
+```sh
+python3 tools/generate_launcher_icon.py
+```
+
+See `dist/icons/README.md` before installing the optional launcher assets.
 
 `./pb setup` makes a shallow clone of the public `pocketbook/SDK_6.3.0` repository, branch `6.5`. To use an existing SDK checkout instead:
 
@@ -244,7 +265,7 @@ CLI=build-host/pocketbook-storygraph-cli
 3. Add a manual book, close the app, reopen it, and confirm it persists.
 4. Import the fixture and verify all three valid rows appear; the blank-title row is skipped.
 5. Change progress and status. Open both rating dropdowns, verify whole/fraction combinations and the 5-star limit, then close and reopen to verify persistence.
-6. Drag the library and Sync preview in both directions and confirm that releasing a drag does not open a row. Tap the detail review area, the empty review pane, and empty space below existing lines. Add, edit, and cancel a multiline review; then save one and verify it after reopening.
+6. Drag the library and Sync preview in both directions and confirm that releasing a drag does not open a row. In the library, confirm that nothing refreshes while your finger moves and that release causes one non-flashing list-area refresh, not a full-screen flash. Stop if the refresh behavior causes discomfort. Tap the detail review area, the empty review pane, and empty space below existing lines. Add, edit, and cancel a multiline review; then save one and verify it after reopening.
 7. Import the same fixture again and confirm newer local values, reviews, and PocketBook link fields are preserved.
 8. Search by title, author, and ISBN; clear the search and try every sort order, confirming that each selected row opens the correct book.
 9. Open and resume the app without tapping **Sync**; confirm that no scan or sync preview starts.
@@ -254,8 +275,9 @@ CLI=build-host/pocketbook-storygraph-cli
 13. Close and reopen the app to verify sync results persist and that no automatic scan occurs.
 14. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress, reviews, and PocketBook link fields survive.
 15. Test touch and hardware Back/Home/Menu/OK behavior. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview, including whether its importer accepts your fractional ratings and multiline plain-text reviews.
+16. Only if installing the optional icon, back up `view.json`, follow `dist/icons/README.md`, and verify both normal and focused icons after restarting. Restore the backup if the launcher errors or the icon is incorrect.
 
-If the binary does not launch or the firmware database format is rejected, delete the app binary and use a build linked against the exact staged `U710_6.11.2124` firmware libraries. Do not replace firmware files. Physical Era Lite testing is still required for the actual explorer schema, WAL behavior, progress values, and InkView layout.
+If the binary does not launch or the firmware database format is rejected, delete the app binary and use a build linked against the exact staged `U710_6.11.2124` firmware libraries. Do not replace firmware files. Physical Era Lite testing is still required for the actual explorer schema, WAL behavior, progress values, InkView layout, refresh comfort/ghosting, and launcher-icon compatibility.
 
 ## License
 

@@ -52,6 +52,9 @@ package_app() {
     cp "$APP" "$ROOT/dist/pocketbook-storygraph.app"
     chmod 755 "$ROOT/dist/pocketbook-storygraph.app"
     (cd "$ROOT" && sha256sum dist/pocketbook-storygraph.app > dist/SHA256SUMS)
+    if [ -d "$ROOT/dist/icons" ]; then
+        (cd "$ROOT" && sha256sum dist/icons/* >> dist/SHA256SUMS)
+    fi
     printf 'Packaged %s\n' "$ROOT/dist/pocketbook-storygraph.app"
 }
 

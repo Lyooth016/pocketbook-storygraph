@@ -12,6 +12,11 @@
 
 static int panel_type = -1;
 static int full_update_count;
+static int partial_update_count;
+static int partial_x;
+static int partial_y;
+static int partial_w;
+static int partial_h;
 static int message_count;
 static int open_menu_count;
 static int open_keyboard_count;
@@ -49,6 +54,15 @@ void ClearScreen(void)
 void FullUpdate(void)
 {
     ++full_update_count;
+}
+
+void PartialUpdate(int x, int y, int w, int h)
+{
+    ++partial_update_count;
+    partial_x = x;
+    partial_y = y;
+    partial_w = w;
+    partial_h = h;
 }
 
 void FillArea(int x, int y, int w, int h, int color)
@@ -362,17 +376,38 @@ static int run_test(void)
 
     CHECK(view.count == 20);
     CHECK(top_book == 0);
+    updates = full_update_count;
+    count = partial_update_count;
     CHECK(main_handler(EVT_POINTERDOWN, 400, 800) == 1);
     CHECK(main_handler(EVT_POINTERMOVE, 400, 800 - 2 * UI_ROW_HEIGHT) == 1);
     CHECK(pointer_dragged == 1);
     CHECK(top_book == 2);
+    CHECK(full_update_count == updates);
+    CHECK(partial_update_count == count);
+    CHECK(main_handler(EVT_REPAINT, 0, 0) == 1);
+    CHECK(full_update_count == updates);
+    CHECK(partial_update_count == count);
     CHECK(main_handler(EVT_POINTERUP, 400, 800 - 2 * UI_ROW_HEIGHT) == 1);
     CHECK(screen == SCREEN_LIBRARY);
+    CHECK(full_update_count == updates);
+    CHECK(partial_update_count == count + 1);
+    CHECK(partial_x == 0);
+    CHECK(partial_y == UI_TITLE_HEIGHT);
+    CHECK(partial_w == ScreenWidth());
+    CHECK(partial_h == ScreenHeight() - UI_TITLE_HEIGHT - UI_TOOLBAR_HEIGHT);
     CHECK(main_handler(EVT_POINTERDOWN, 400, 400) == 1);
     CHECK(main_handler(EVT_POINTERDRAG, 400, 400 + UI_ROW_HEIGHT) == 1);
     CHECK(top_book == 1);
     CHECK(main_handler(EVT_POINTERUP, 400, 400 + UI_ROW_HEIGHT) == 1);
     CHECK(screen == SCREEN_LIBRARY);
+    updates = full_update_count;
+    count = partial_update_count;
+    move_selection(1);
+    CHECK(full_update_count == updates);
+    CHECK(partial_update_count == count + 1);
+    top_book = 0;
+    selected_book = view.indices[0];
+    draw_library();
     CHECK(prepare_sync_rows() == 0);
     sync_active = 1;
     sync_top = 0;
