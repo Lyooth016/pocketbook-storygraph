@@ -31,6 +31,12 @@ static int themes_text_seen;
 static int tags_text_seen;
 static int decimal_text_seen;
 static int fraction_text_seen;
+static int review_line_ui_text_seen;
+static int fake_text_height;
+static int clip_x;
+static int clip_y;
+static int clip_w;
+static int clip_h;
 static ifont fonts[4];
 static imenu *last_menu;
 static char keyboard_title[128];
@@ -122,6 +128,28 @@ void DrawTextRect(int x, int y, int w, int h, const char *text, int flags)
     if (strcmp(text, "Fraction") == 0) {
         fraction_text_seen = 1;
     }
+    if (strcmp(text, "Edit line") == 0 || strcmp(text, "Add line") == 0 ||
+        strcmp(text, "Delete line") == 0 || strncmp(text, "Lines ", 6) == 0) {
+        review_line_ui_text_seen = 1;
+    }
+}
+
+void SetClip(int x, int y, int w, int h)
+{
+    clip_x = x;
+    clip_y = y;
+    clip_w = w;
+    clip_h = h;
+}
+
+int TextRectHeight(int width, const char *text, int flags)
+{
+    (void)width;
+    (void)flags;
+    if (fake_text_height > 0) {
+        return fake_text_height;
+    }
+    return (int)strlen(text) + 1;
 }
 
 ifont *OpenFont(const char *name, int size, int aa)
@@ -227,6 +255,11 @@ static int tap_main_button(int index)
     return tap_rect(main_button_rect(index));
 }
 
+static int tap_scroll_button(int index)
+{
+    return tap_rect(scroll_button_rect(index));
+}
+
 static int tap_detail_button(int index)
 {
     return tap_rect(detail_button_rect(index));
@@ -324,6 +357,19 @@ static int prepare_sync_rows(void)
     return 0;
 }
 
+static int check_library_scroll_buttons(void)
+{
+    UiRect up = scroll_button_rect(0);
+    UiRect down = scroll_button_rect(1);
+    UiRect main = main_button_rect(0);
+    CHECK(up.y == down.y);
+    CHECK(up.x < down.x);
+    CHECK(up.y + up.h <= main.y);
+    CHECK(ScreenHeight() - UI_LIBRARY_TOOLBAR_HEIGHT <= up.y);
+    CHECK(visible_rows() >= 1);
+    return 0;
+}
+
 static int check_detail_layout(void)
 {
     UiRect progress = detail_button_rect(0);
@@ -346,10 +392,28 @@ static int check_detail_layout(void)
     return 0;
 }
 
+static int check_review_layout(void)
+{
+    UiRect box = review_box_rect();
+    UiRect edit = review_button_rect(0);
+    UiRect clear = review_button_rect(1);
+    UiRect save = review_button_rect(2);
+    UiRect cancel = review_button_rect(3);
+    CHECK(UI_REVIEW_BUTTON_COUNT == 4);
+    CHECK(box.y + box.h <= edit.y);
+    CHECK(edit.y == clear.y);
+    CHECK(save.y == cancel.y);
+    CHECK(edit.y < save.y);
+    CHECK(edit.x + edit.w <= clear.x);
+    CHECK(save.x + save.w <= cancel.x);
+    return 0;
+}
+
 static int run_test(void)
 {
     int count;
     int updates;
+    int keyboards;
     int index;
     char error[256];
     Library loaded;
@@ -436,7 +500,7 @@ static int run_test(void)
     CHECK(partial_x == 0);
     CHECK(partial_y == UI_TITLE_HEIGHT);
     CHECK(partial_w == ScreenWidth());
-    CHECK(partial_h == ScreenHeight() - UI_TITLE_HEIGHT - UI_TOOLBAR_HEIGHT);
+    CHECK(partial_h == ScreenHeight() - UI_TITLE_HEIGHT - UI_LIBRARY_TOOLBAR_HEIGHT);
     CHECK(main_handler(EVT_POINTERDOWN, 400, 400) == 1);
     CHECK(main_handler(EVT_POINTERDRAG, 400, 400 + UI_ROW_HEIGHT) == 1);
     CHECK(top_book == 1);
@@ -450,6 +514,17 @@ static int run_test(void)
     top_book = 0;
     selected_book = view.indices[0];
     draw_library();
+    CHECK(check_library_scroll_buttons() == 0);
+    updates = full_update_count;
+    count = partial_update_count;
+    CHECK(tap_scroll_button(1) == 1);
+    CHECK(selected_book == view.indices[1]);
+    CHECK(full_update_count == updates);
+    CHECK(partial_update_count == count + 1);
+    CHECK(tap_scroll_button(0) == 1);
+    CHECK(selected_book == view.indices[0]);
+    CHECK(full_update_count == updates);
+    CHECK(partial_update_count == count + 2);
     CHECK(prepare_sync_rows() == 0);
     sync_active = 1;
     sync_top = 0;
@@ -472,8 +547,9 @@ static int run_test(void)
     decimal_text_seen = 0;
     fraction_text_seen = 0;
     draw_detail();
-    CHECK(themes_text_seen == 1);
+    CHECK(themes_text_seen == 0);
     CHECK(tags_text_seen == 0);
+    CHECK(detail_review_rect().y == 392);
     CHECK(decimal_text_seen == 1);
     CHECK(fraction_text_seen == 0);
     CHECK(check_detail_layout() == 0);
@@ -514,35 +590,51 @@ static int run_test(void)
     CHECK(complete_menu(0) == 0);
     CHECK(strcmp(book_get(&library.books[selected_book], BOOK_STAR_RATING), "0") == 0);
 
+    review_line_ui_text_seen = 0;
     CHECK(tap_detail_button(5) == 1);
     CHECK(screen == SCREEN_REVIEW);
     CHECK(review_line_count == 0);
-    count = message_count;
-    CHECK(tap_review_button(0) == 1);
-    CHECK(message_count == count + 1);
-    CHECK(strstr(last_message, "Add line") != NULL);
+    CHECK(check_review_layout() == 0);
+    CHECK(review_line_ui_text_seen == 0);
     count = open_keyboard_count;
-    CHECK(main_handler(EVT_POINTERDOWN, 400, 300) == 1);
-    CHECK(main_handler(EVT_POINTERUP, 400, 300) == 1);
+    CHECK(tap_review_button(0) == 1);
     CHECK(open_keyboard_count == count + 1);
-    CHECK(strcmp(keyboard_title, "New review line") == 0);
+    CHECK(strcmp(keyboard_title, "Edit review") == 0);
     CHECK(fake_keyboard_maxlen == UI_REVIEW_LINE_MAX);
     CHECK(fake_keyboard_flags == KBD_NORMAL);
+    CHECK(fake_keyboard_buffer[0] == '\0');
     CHECK(complete_keyboard("First line") == 0);
     CHECK(review_line_count == 1);
-    CHECK(main_handler(EVT_POINTERDOWN, 400, 500) == 1);
-    CHECK(main_handler(EVT_POINTERUP, 400, 500) == 1);
+    CHECK(review_sequential_edit == 1);
+    CHECK(fake_keyboard_handler != NULL);
+    CHECK(open_keyboard_count == count + 2);
     CHECK(complete_keyboard("Second line") == 0);
     CHECK(review_line_count == 2);
-    review_selected = 0;
+    CHECK(fake_keyboard_handler != NULL);
+    CHECK(complete_keyboard(NULL) == 0);
+    CHECK(fake_keyboard_handler == NULL);
+    CHECK(review_sequential_edit == 0);
+
     CHECK(tap_review_button(0) == 1);
-    CHECK(strcmp(keyboard_title, "Edit review line") == 0);
+    CHECK(strcmp(fake_keyboard_buffer, "First line") == 0);
     CHECK(complete_keyboard("First edited") == 0);
     CHECK(strcmp(review_lines[0], "First edited") == 0);
-    CHECK(tap_review_button(1) == 1);
+    CHECK(strcmp(review_lines[1], "Second line") == 0);
+    CHECK(fake_keyboard_handler != NULL);
+    CHECK(strcmp(fake_keyboard_buffer, "Second line") == 0);
+    CHECK(complete_keyboard(NULL) == 0);
+    CHECK(strcmp(review_lines[0], "First edited") == 0);
+    CHECK(strcmp(review_lines[1], "Second line") == 0);
+
+    CHECK(tap_review_button(0) == 1);
+    CHECK(complete_keyboard("First edited") == 0);
+    CHECK(complete_keyboard("Second line") == 0);
+    CHECK(review_line_count == 2);
     CHECK(complete_keyboard("") == 0);
     CHECK(review_line_count == 3);
-    CHECK(tap_review_button(3) == 1);
+    CHECK(fake_keyboard_handler != NULL);
+    CHECK(complete_keyboard(NULL) == 0);
+    CHECK(tap_review_button(2) == 1);
     CHECK(screen == SCREEN_DETAIL);
     CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
                  "First edited\nSecond line\n") == 0);
@@ -554,12 +646,20 @@ static int run_test(void)
                  "First edited\nSecond line\n") == 0);
     library_free(&loaded);
 
-    CHECK(main_handler(EVT_POINTERDOWN, 400, 550) == 1);
-    CHECK(main_handler(EVT_POINTERUP, 400, 550) == 1);
-    CHECK(screen == SCREEN_REVIEW);
-    CHECK(tap_review_button(1) == 1);
+    CHECK(tap_detail_button(5) == 1);
+    CHECK(tap_review_button(0) == 1);
     CHECK(complete_keyboard("Discard this line") == 0);
-    CHECK(tap_review_button(4) == 1);
+    CHECK(strcmp(review_lines[0], "Discard this line") == 0);
+    CHECK(complete_keyboard(NULL) == 0);
+    CHECK(tap_review_button(3) == 1);
+    CHECK(screen == SCREEN_DETAIL);
+    CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
+                 "First edited\nSecond line\n") == 0);
+
+    CHECK(tap_detail_button(5) == 1);
+    CHECK(tap_review_button(1) == 1);
+    CHECK(review_line_count == 0);
+    CHECK(tap_review_button(3) == 1);
     CHECK(screen == SCREEN_DETAIL);
     CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
                  "First edited\nSecond line\n") == 0);
@@ -570,21 +670,73 @@ static int run_test(void)
         snprintf(line, sizeof(line), "Extra %02d", index);
         CHECK(review_append_line(line) == 0);
     }
-    review_selected = 0;
-    review_top = 0;
+    {
+        UiRect box = review_box_rect();
+        int start_y = box.y + box.h - 100;
+        int end_y = start_y - 200;
+        int x = box.x + box.w / 2;
+        int previous_scroll;
+        fake_text_height = 2000;
+        review_scroll = 0;
+        review_line_ui_text_seen = 0;
+        draw_review();
+        CHECK(review_text_height == 2000);
+        CHECK(review_max_scroll() >= 200);
+        CHECK(review_line_ui_text_seen == 0);
+        CHECK(clip_x == 0);
+        CHECK(clip_y == 0);
+        CHECK(clip_w == ScreenWidth());
+        CHECK(clip_h == ScreenHeight());
+        updates = full_update_count;
+        count = partial_update_count;
+        keyboards = open_keyboard_count;
+        CHECK(main_handler(EVT_POINTERDOWN, x, start_y) == 1);
+        CHECK(main_handler(EVT_POINTERMOVE, x, end_y) == 1);
+        CHECK(pointer_dragged == 1);
+        CHECK(review_scroll == 200);
+        CHECK(full_update_count == updates);
+        CHECK(partial_update_count == count);
+        CHECK(main_handler(EVT_REPAINT, 0, 0) == 1);
+        CHECK(full_update_count == updates);
+        CHECK(partial_update_count == count);
+        CHECK(main_handler(EVT_POINTERUP, x, end_y) == 1);
+        CHECK(open_keyboard_count == keyboards);
+        CHECK(screen == SCREEN_REVIEW);
+        CHECK(full_update_count == updates);
+        CHECK(partial_update_count == count + 1);
+        CHECK(partial_x == box.x);
+        CHECK(partial_y == box.y);
+        CHECK(partial_w == box.w);
+        CHECK(partial_h == box.h);
+        count = partial_update_count;
+        CHECK(main_handler(EVT_KEYPRESS, IV_KEY_DOWN, 0) == 1);
+        CHECK(review_scroll > 200);
+        CHECK(full_update_count == updates);
+        CHECK(partial_update_count == count + 1);
+        previous_scroll = review_scroll;
+        count = partial_update_count;
+        CHECK(main_handler(EVT_POINTERDOWN, x, end_y) == 1);
+        CHECK(main_handler(EVT_POINTERMOVE, x, start_y) == 1);
+        CHECK(review_scroll == previous_scroll - 200);
+        CHECK(full_update_count == updates);
+        CHECK(partial_update_count == count);
+        CHECK(main_handler(EVT_POINTERUP, x, start_y) == 1);
+        CHECK(full_update_count == updates);
+        CHECK(partial_update_count == count + 1);
+        CHECK(partial_x == box.x);
+        CHECK(partial_y == box.y);
+        CHECK(partial_w == box.w);
+        CHECK(partial_h == box.h);
+    }
+    fake_text_height = 0;
+    review_scroll = 0;
     draw_review();
-    count = open_keyboard_count;
-    CHECK(main_handler(EVT_POINTERDOWN, 400, 700) == 1);
-    CHECK(main_handler(EVT_POINTERMOVE, 400, 700 - 3 * UI_REVIEW_ROW_HEIGHT) == 1);
-    CHECK(review_top == 3);
-    CHECK(main_handler(EVT_POINTERUP, 400, 700 - 3 * UI_REVIEW_ROW_HEIGHT) == 1);
-    CHECK(open_keyboard_count == count);
-    CHECK(screen == SCREEN_REVIEW);
-    review_selected = 0;
+    keyboards = open_keyboard_count;
     CHECK(tap_review_button(0) == 1);
     CHECK(complete_keyboard(NULL) == 0);
+    CHECK(open_keyboard_count == keyboards + 1);
     CHECK(strcmp(review_lines[0], "First edited") == 0);
-    CHECK(tap_review_button(4) == 1);
+    CHECK(tap_review_button(3) == 1);
     CHECK(strcmp(book_get(&library.books[selected_book], BOOK_REVIEW),
                  "First edited\nSecond line\n") == 0);
 
@@ -594,22 +746,23 @@ static int run_test(void)
         long_line[sizeof(long_line) - 1] = '\0';
         review_editor_free();
         CHECK(review_editor_load(long_line) == 0);
-        review_selected = 0;
+        screen = SCREEN_REVIEW;
         count = open_keyboard_count;
         updates = message_count;
-        start_review_line(0);
+        start_review_edit();
         CHECK(open_keyboard_count == count);
         CHECK(message_count == updates + 1);
+        CHECK(review_sequential_edit == 0);
         CHECK(strlen(review_lines[0]) == UI_REVIEW_LINE_MAX + 1);
         cancel_review();
     }
 
     CHECK(tap_detail_button(5) == 1);
-    while (review_line_count > 0) {
-        review_selected = 0;
-        delete_review_line();
-    }
-    CHECK(tap_review_button(3) == 1);
+    CHECK(review_line_count == 3);
+    CHECK(tap_review_button(1) == 1);
+    CHECK(review_line_count == 0);
+    CHECK(tap_review_button(2) == 1);
+    CHECK(screen == SCREEN_DETAIL);
     CHECK(book_get(&library.books[selected_book], BOOK_REVIEW)[0] == '\0');
     screen = SCREEN_LIBRARY;
     selected_book = 0;

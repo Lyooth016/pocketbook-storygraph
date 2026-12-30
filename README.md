@@ -8,11 +8,11 @@ Use it to import a StoryGraph library CSV, search and sort books, update reading
 
 - All 4 host suites pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
 - PocketBook sync tests use a synthetic SQLite WAL database and verify read-only source data, matching, progress, additions, and checked versus unchecked deletion.
-- UI event tests simulate realistic DOWN/UP taps on all six main buttons, touch dragging in both directions, drag-versus-tap suppression, whole-star and decimal rating dropdowns, review-pane taps, multiline review editing, keyboard cancellation, and local save/reload. Tests also cover larger font sizes, labeled/non-overlapping detail groups, the Decimal label, and Themes/tropes wording. Refresh tests prove that library drags cause no full or partial refresh until pointer-up, then exactly one non-flashing partial update.
+- UI event tests simulate realistic DOWN/UP taps on all six main buttons and both scroll buttons, touch dragging in both directions, drag-versus-tap suppression, whole-star and decimal rating dropdowns, and the large review box. Review tests cover sequential paragraph editing, automatic keyboard advancement, keyboard cancellation, Clear/Save/Cancel behavior, long-paragraph rejection without truncation, local save/reload, and the absence of the old line list and counter. Tests also cover larger fonts, labeled/non-overlapping detail groups, the Decimal label, and the hidden Tags display. Refresh tests prove that library and review drags cause no full or partial refresh until pointer-up, then exactly one correctly bounded non-flashing partial update.
 - The UI compiles against both the public 6.5 and versioned 6.11 B288 InkView headers.
 - The test executable links against the 6.11 B288 `libinkview.so`; every InkView symbol used by the app resolves against that library. Its only versioned glibc reference is `GLIBC_2.4`. SQLite is bundled, so no firmware `libsqlite3` is required.
 - The generated launcher BMPs match the community reference's 106×128, 8-bit header, palette, and file size exactly. Launcher behavior on 6.11.2124 remains unconfirmed.
-- **U710.6.11.2124 launched earlier builds and their corrected input handling was confirmed on-device. The latest larger-text, grouped-layout, low-refresh scrolling, and optional launcher-icon build still requires on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
+- **U710.6.11.2124 launched earlier builds and their corrected input handling was confirmed on-device. The latest main-screen scroll buttons, hidden Tags display, large review box, low-refresh scrolling, and optional launcher-icon build still require on-device confirmation.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
 
 ## Download and install (test build)
 
@@ -56,9 +56,10 @@ The icon is optional and is not embedded in the app binary. Installation require
 - Preserve newer on-device status, progress, rating, review, and reading dates when re-importing.
 - Track status, percentage progress, and 0-5 ratings locally with separate whole-star and decimal dropdowns.
 - Read larger text and use labeled Progress, Status, Review, and Rating groups on the detail screen.
-- Write and edit multiline plain-text reviews with tappable editing areas and explicit Save and Cancel controls.
-- Drag to scroll the library, Sync preview, and review lines without triggering a tap when the drag ends.
-- Library dragging defers redraw until release, then uses one non-flashing partial update instead of a full-screen flash for every row. Hardware library navigation also uses partial updates.
+- Write and edit multiline plain-text reviews in one large scrollable text box with **Edit review**, **Clear**, **Save**, and **Cancel**. There is no visible line list, line numbers, or line counter.
+- Use the main screen's **Scroll up** and **Scroll down** buttons, or drag the library, Sync preview, and review text without triggering a tap when the drag ends.
+- Library and review dragging defer redraw until release, then use one bounded, non-flashing partial update instead of a full-screen flash for every movement. Hardware library navigation and review scrolling also use partial updates.
+- Hide the Tags/Themes-tropes display without deleting its stored data or its Goodreads `Bookshelves` export mapping.
 - Sync from PocketBook only when **Sync** is tapped, with a review preview and default-unchecked deletion boxes.
 - Search titles, authors, and ISBN/UID values, with five sorting orders.
 - Add books manually by title and author.
@@ -121,13 +122,15 @@ The importer requires the StoryGraph `Title`, `Authors`, and `Read Status` heade
 - Use **Status** to cycle through to-read, currently-reading, read, and did-not-finish.
 - The detail screen uses larger fonts and labeled dividers. **Progress** contains **-5%** and **+5%**; **Rating** contains **Stars** and **Decimal**. **Status** and **Review** have their own labeled columns.
 - Use the **Stars** dropdown to choose 0-5 whole stars and the **Decimal** dropdown to choose 0, .25, .5, or .75. Changing one preserves the other where possible; the combined rating is capped at 5 rather than wrapping.
-- The detail label formerly called **Tags** is now **Themes/tropes**. This changes only the display wording; the existing field and its Goodreads `Bookshelves` export mapping are unchanged.
-- Tap the review area on the details screen, or use **Review**, to open the line-based editor. Tap a line to edit it, tap empty space or **Add line** to append a paragraph or blank line, and **Delete line** to remove the selected line. **Save** stores the review atomically; **Cancel** or hardware **Back** discards all edits made in that editor session.
-- Reviews are limited to 8191 UTF-8 bytes in total and 511 UTF-8 bytes per editable line. A longer imported line is preserved and rejected for editing rather than truncated; delete and replace that line if you need to change it.
-- Drag vertically to scroll long lists. Hardware **Up/Down** or **Prev/Next** also navigates the library, Sync preview, and review lines. **Library drags do not refresh while your finger moves**: the list redraws once when you release, using a non-flashing `PartialUpdate` for the list area. This replaces the previous full-screen flash on every row. Partial updates can accumulate ghosting; open a book and return to the library for a full cleaning refresh if needed.
-- On a book's details, hardware **Up** opens the whole-star dropdown and **Down** opens the decimal dropdown. **Left/Right** or **Minus/Plus** adjusts progress, **OK** changes status, and **Menu** opens the review editor. In the review editor, **OK** edits a line, **Plus** adds a line, **Minus** deletes a line, and **Menu** saves. **Back** returns or cancels.
+- Tags/Themes-tropes are hidden from the detail screen to reduce clutter. **Hiding the display does not delete the field**: it remains in the local backup and in the upload CSV's `Bookshelves` column.
+- Tap the review area on the details screen, or use **Review**, to open one large review text box. Drag inside the box or use hardware **Up/Down** or **Prev/Next** to scroll long reviews. The old visible line list, line numbers, and line counter are gone.
+- **Edit review** starts at the first paragraph. InkView's system keyboard is single-line, so **OK** replaces the current paragraph and automatically opens the next one; at the end, it opens an empty prompt for a new paragraph. **Cancel on the keyboard** stops the sequence and returns to the large box while preserving the edits made so far. To append, advance through the existing paragraphs with OK and enter text at the empty prompt. OK on an empty prompt adds a blank paragraph and opens another prompt; keyboard Cancel finishes.
+- **Save** atomically stores the review. **Cancel** or hardware **Back** discards all changes made in that editor session. **Clear** empties the large box immediately but does not change the saved book until **Save**; choosing **Cancel** after Clear restores the original by discarding the editor session.
+- Reviews are limited to 8191 UTF-8 bytes in total and 511 UTF-8 bytes per editable paragraph. A longer imported paragraph remains preserved and visible but is rejected for editing rather than truncated. Use **Clear** and re-enter the review if you need to replace it.
+- Drag vertically to scroll long lists and the review box. **Library and review drags do not refresh while your finger moves**: they redraw once when you release, using a non-flashing `PartialUpdate` bounded to the list or review box. This replaces the previous full-screen flash on every movement. Partial updates can accumulate ghosting; open a book and return to the library for a full cleaning refresh if needed.
+- On a book's details, hardware **Up** opens the whole-star dropdown and **Down** opens the decimal dropdown. **Left/Right** or **Minus/Plus** adjusts progress, **OK** changes status, and **Menu** opens the review editor. In the review editor, **OK** or **Plus** starts sequential paragraph editing, **Up/Down** scrolls the text, **Menu** saves, and **Back** cancels.
 
-InkView's system keyboard edits one line at a time, so the review editor deliberately represents paragraphs as separate lines. Reviews are plain text: bold, italic, spoilers, and other rich-text controls are not supported.
+Reviews are plain text: bold, italic, spoilers, and other rich-text controls are not supported. Paragraph breaks are preserved as newlines in local storage and CSV export even though the system keyboard edits one paragraph at a time.
 
 Data is saved atomically to:
 
@@ -135,8 +138,9 @@ Data is saved atomically to:
 /mnt/ext1/system/config/pocketbook-storygraph/library.csv
 ```
 
-### 3. Search and sort
+### 3. Search, scroll, and sort
 
+- **Scroll up** and **Scroll down**, above the six main buttons, move the library selection by one row with a bounded partial refresh. Hardware **Up/Down** and **Prev/Next** do the same.
 - **Search** opens a keyboard for a case-insensitive substring search across title, author, and ISBN/UID.
 - Clear the search text and confirm to restore the full library.
 - **Sort**, or the hardware **Menu** key, offers:
@@ -161,6 +165,8 @@ Data is saved atomically to:
 
 The upload file keeps StoryGraph's required **22 Goodreads headings exactly unchanged**. `My Rating` receives the local rating and `My Review` receives the plain-text review, including newlines. Fractional values such as `4.25` are exported exactly; the app does not silently round them. StoryGraph's official bulk-import documentation does not confirm whether its importer accepts fractional values, so **check the actual import preview before confirming**. If whole stars are required, set whole-star ratings before exporting.
 
+The visible Tags/Themes-tropes row was removed only from the app's detail screen. Its value is still stored and exported as `Bookshelves`. **Do not delete that CSV column:** StoryGraph's official bulk importer requires the exact 22 Goodreads headings, even when you do not use or care about compatibility with the Goodreads website. Removing `Bookshelves` would break that import format; hiding the app's label does not.
+
 Moods, pace, character questions, content warnings, additional theme/trope fields beyond the existing Bookshelves mapping, and rich-text formatting are not new upload columns: the official Goodreads bulk-import documentation provides no exact-heading mapping for those StoryGraph-specific controls. The separate full backup remains the file that preserves all local app fields; do not upload that backup as the Goodreads import file.
 
 Test the round trip with `tests/fixtures/storygraph-export.csv` before using a personal library export. CSV exports contain personal reading data; do not commit them.
@@ -173,7 +179,9 @@ Test the round trip with `tests/fixtures/storygraph-export.csv` before using a p
 ./pb test
 ```
 
-The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, exact quarter-step rating setting and bounds, ISBN checksums, ASIN/UID rejection, local-progress and review preservation, the exact 22-column upload header, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports. The UI suite uses a small InkView stub to send realistic DOWN/UP taps, navigate folders and rating menus, drag lists in both directions, suppress taps after drags, tap review panes and empty space, enforce review-line limits without truncation, edit and cancel multiline reviews, and verify foreground activation, panel disabling, repaint handling, persistence, and event return values. It also checks the larger font sizes, labeled detail-group geometry, Decimal and Themes/tropes wording. Refresh assertions reject any full or partial update during a library drag or repaint, require exactly one correctly bounded partial update on release, and verify partial rather than full refreshes for hardware navigation.
+The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, exact quarter-step rating setting and bounds, ISBN checksums, ASIN/UID rejection, local-progress and review preservation, the exact 22-column upload header, `Bookshelves` preservation, backup round trips, atomic storage, case-insensitive search, and all five sort orders. The PocketBook suite creates a synthetic WAL database and covers read-only loading, hidden books, stable and ambiguous matching, stale identities, additions, approximate and completed progress, default-unchecked retention, checked local deletion, and preservation of PocketBook links across StoryGraph CSV imports.
+
+The UI suite uses a small InkView stub to send realistic DOWN/UP taps, navigate folders and rating menus, use both main-screen scroll buttons, drag lists and the review box in both directions, and suppress taps after drags. Review tests cover sequential paragraph editing and automatic advancement, keyboard cancellation with internal edits preserved, Save versus Cancel, Clear then Save versus Clear then Cancel, long-paragraph rejection without truncation, persistence, and the absence of visible line-editor labels or counters. The stub also measures clipped text height and checks foreground activation, panel disabling, repaint handling, and event return values. Layout assertions cover larger fonts, labeled detail groups, hidden Tags text, and non-overlapping review controls. Refresh assertions reject any full or partial update during a library or review drag/repaint, require exactly one correctly bounded partial update on release, and verify partial rather than full refreshes for hardware navigation and review scrolling.
 
 ### InkView header check
 
@@ -264,11 +272,11 @@ CLI=build-host/pocketbook-storygraph-cli
 ## Era Lite verification checklist
 
 1. Back up the device and the app's `library.csv`, and test with the synthetic fixture first.
-2. Confirm the app launches from **Applications**, the controls are not clipped, and tapping each of **Sync, Search, Sort, Import, Export, and Add** produces a visible response.
+2. Confirm the app launches from **Applications**, the controls are not clipped, and tapping each of **Scroll up, Scroll down, Sync, Search, Sort, Import, Export, and Add** produces a visible response. Verify that both scroll buttons move the library selection without a full-screen flash.
 3. Add a manual book, close the app, reopen it, and confirm it persists.
 4. Import the fixture and verify all three valid rows appear; the blank-title row is skipped.
-5. Change progress and status. Confirm the larger text is readable and the labeled Progress, Status, Review, and Rating groups do not overlap. Open both rating dropdowns, verify whole/decimal combinations and the 5-star limit, then close and reopen to verify persistence. Confirm the detail field reads Themes/tropes.
-6. Drag the library and Sync preview in both directions and confirm that releasing a drag does not open a row. In the library, confirm that nothing refreshes while your finger moves and that release causes one non-flashing list-area refresh, not a full-screen flash. Stop if the refresh behavior causes discomfort. Tap the detail review area, the empty review pane, and empty space below existing lines. Add, edit, and cancel a multiline review; then save one and verify it after reopening.
+5. Change progress and status. Confirm the larger text is readable and the labeled Progress, Status, Review, and Rating groups do not overlap. Open both rating dropdowns, verify whole/decimal combinations and the 5-star limit, then close and reopen to verify persistence. Confirm that Tags/Themes-tropes is no longer displayed.
+6. Drag the library, Sync preview, and review box in both directions and confirm that releasing a drag does not open a row or button. In the library and review box, confirm that nothing refreshes while your finger moves and that release causes one non-flashing refresh bounded to that area, not a full-screen flash. Stop if the refresh behavior causes discomfort. Open a long review and scroll it. Tap **Edit review**, advance through paragraphs with OK, and finish with keyboard Cancel; confirm that there is no visible line list or counter. Test **Clear** then **Cancel** to restore the original, **Clear** then **Save** to empty it, and an edited review followed by **Save** and reopening.
 7. Import the same fixture again and confirm newer local values, reviews, and PocketBook link fields are preserved.
 8. Search by title, author, and ISBN; clear the search and try every sort order, confirming that each selected row opens the correct book.
 9. Open and resume the app without tapping **Sync**; confirm that no scan or sync preview starts.
@@ -276,7 +284,7 @@ CLI=build-host/pocketbook-storygraph-cli
 11. Run **Sync** again and choose **Apply sync** with every missing-book box unticked. Confirm the expected local additions/progress changes and that every missing record remains.
 12. Only after another backup, use a disposable test record to verify one ticked deletion. Confirm that only the app's local record is erased; the PocketBook book and library database must remain unchanged.
 13. Close and reopen the app to verify sync results persist and that no automatic scan occurs.
-14. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress, reviews, and PocketBook link fields survive.
+14. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress, reviews, tags, and PocketBook link fields survive. Confirm that `storygraph-import.csv` still has all 22 headings, including `Bookshelves` and `My Review`.
 15. Test touch and hardware Back/Home/Menu/OK behavior. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview, including whether its importer accepts your fractional ratings and multiline plain-text reviews.
 16. Only if installing the optional icon, back up `view.json`, follow `dist/icons/README.md`, and verify both normal and focused icons after restarting. Restore the backup if the launcher errors or the icon is incorrect.
 

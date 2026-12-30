@@ -19,6 +19,7 @@ typedef void (*iv_keyboardhandler)(char *text);
 #define DEFAULTFONT "sans"
 #define DEFAULTFONTB "sans-bold"
 #define BLACK 0x000000
+#define WHITE 0xffffff
 #define DGRAY 0x555555
 #define LGRAY 0xaaaaaa
 #define ICON_INFORMATION 1
@@ -71,6 +72,8 @@ void DrawRect(int x, int y, int w, int h, int color);
 void DrawLine(int x1, int y1, int x2, int y2, int color);
 void SetFont(const ifont *font, int color);
 void DrawTextRect(int x, int y, int w, int h, const char *text, int flags);
+void SetClip(int x, int y, int w, int h);
+int TextRectHeight(int width, const char *text, int flags);
 ifont *OpenFont(const char *name, int size, int aa);
 void CloseFont(ifont *font);
 void Message(int icon, const char *title, const char *text, int timeout);

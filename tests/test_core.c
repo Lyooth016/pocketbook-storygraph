@@ -97,6 +97,7 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(strcmp(cell(&output, 0, "Read Count"), "Read Count") == 0);
     CHECK(strcmp(cell(&output, 1, "ISBN13"), "9780441478125") == 0);
     CHECK(strcmp(cell(&output, 1, "My Rating"), "4.25") == 0);
+    CHECK(strcmp(cell(&output, 1, "Bookshelves"), "science-fiction,classics") == 0);
     CHECK(strcmp(cell(&output, 1, "Exclusive Shelf"), "read") == 0);
     CHECK(strcmp(cell(&output, 1, "Owned Copies"), "1") == 0);
     CHECK(strcmp(cell(&output, 1, "Date Read"), "2024/01/20") == 0);
