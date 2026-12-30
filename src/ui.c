@@ -3,6 +3,7 @@
 
 #include "csv.h"
 #include "model.h"
+#include "pocketbook.h"
 #include "storage.h"
 #include "storygraph.h"
 #include "view.h"
@@ -22,6 +23,9 @@
 #define UI_TITLE_HEIGHT 92
 #define UI_ROW_HEIGHT 112
 #define UI_TOOLBAR_HEIGHT 96
+#define UI_SYNC_HEADER_HEIGHT 150
+#define UI_SYNC_ROW_HEIGHT 104
+#define UI_MAIN_BUTTON_COUNT 6
 
 typedef struct {
     int x;
@@ -32,8 +36,15 @@ typedef struct {
 
 typedef enum {
     SCREEN_LIBRARY,
-    SCREEN_DETAIL
+    SCREEN_DETAIL,
+    SCREEN_SYNC
 } Screen;
+
+typedef enum {
+    SYNC_ROW_ADDED,
+    SYNC_ROW_UPDATED,
+    SYNC_ROW_MISSING
+} SyncRowType;
 
 typedef enum {
     PICK_IMPORT,
@@ -68,8 +79,16 @@ static char new_title[UI_NAME_MAX];
 static char search_query[UI_NAME_MAX];
 static imenu sort_menu[VIEW_SORT_COUNT + 1];
 static AddStage add_stage;
+static PocketBookLibrary pocketbook_library;
+static PocketBookSyncPlan sync_plan;
+static unsigned char *sync_delete_missing;
+static size_t sync_top;
+static size_t sync_selected;
+static int sync_active;
 
 static const char storage_path[] = CONFIGPATH "/pocketbook-storygraph/library.csv";
+
+static void draw_sync(void);
 
 static int is_blank(const char *text)
 {
@@ -100,6 +119,17 @@ static void show_error(const char *text)
     show_message(ICON_ERROR, "PocketBook StoryGraph", text);
 }
 
+static void clear_sync(void)
+{
+    free(sync_delete_missing);
+    sync_delete_missing = NULL;
+    pocketbook_sync_plan_free(&sync_plan);
+    pocketbook_library_free(&pocketbook_library);
+    sync_top = 0;
+    sync_selected = 0;
+    sync_active = 0;
+}
+
 static int save_library(void)
 {
     char error[256];
@@ -115,10 +145,10 @@ static UiRect main_button_rect(int index)
     int width = ScreenWidth();
     int height = ScreenHeight();
     int margin = width / 16;
-    int gap = 8;
+    int gap = 6;
     int available = width - 2 * margin;
     UiRect rect;
-    rect.w = (available - 4 * gap) / 5;
+    rect.w = (available - (UI_MAIN_BUTTON_COUNT - 1) * gap) / UI_MAIN_BUTTON_COUNT;
     rect.h = 64;
     rect.x = margin + index * (rect.w + gap);
     rect.y = height - 16 - rect.h;
@@ -187,7 +217,7 @@ static void draw_library(void)
     int row;
     size_t max_top;
     size_t position;
-    static const char *const labels[] = {"Search", "Sort", "Import", "Export", "Add"};
+    static const char *const labels[] = {"Sync", "Search", "Sort", "Import", "Export", "Add"};
 
     if (library_view_rebuild(&view, &library, sort_mode, search_query) != 0) {
         show_error("Out of memory while building the library view");
@@ -232,7 +262,7 @@ static void draw_library(void)
     if (library.count == 0) {
         SetFont(body_font, DGRAY);
         DrawTextRect(margin, UI_TITLE_HEIGHT + 40, width - 2 * margin, 190,
-                     "Import a StoryGraph CSV or add a book.\n\nReading progress stays on this device.",
+                     "Import a StoryGraph CSV, add a book, or tap Sync.\n\nPocketBook is scanned only when you tap Sync.",
                      ALIGN_LEFT | VALIGN_TOP);
     } else if (view.count == 0) {
         SetFont(body_font, DGRAY);
@@ -263,7 +293,7 @@ static void draw_library(void)
         }
     }
 
-    for (row = 0; row < 5; ++row) {
+    for (row = 0; row < UI_MAIN_BUTTON_COUNT; ++row) {
         draw_button(main_button_rect(row), labels[row]);
     }
     FullUpdate();
@@ -320,10 +350,339 @@ static void draw_detail(void)
     FullUpdate();
 }
 
+static size_t sync_total_rows(void)
+{
+    return sync_plan.added_count + sync_plan.updated_count + sync_plan.missing_count;
+}
+
+static int sync_visible_rows(void)
+{
+    int rows = (ScreenHeight() - UI_SYNC_HEADER_HEIGHT - UI_TOOLBAR_HEIGHT) / UI_SYNC_ROW_HEIGHT;
+    if (rows < 1) {
+        return 1;
+    }
+    if (rows > 10) {
+        return 10;
+    }
+    return rows;
+}
+
+static void sync_row_at(size_t position, SyncRowType *type, size_t *index, size_t *missing_index)
+{
+    *missing_index = 0;
+    if (position < sync_plan.added_count) {
+        *type = SYNC_ROW_ADDED;
+        *index = sync_plan.added[position];
+    } else if (position < sync_plan.added_count + sync_plan.updated_count) {
+        *type = SYNC_ROW_UPDATED;
+        *index = sync_plan.updated[position - sync_plan.added_count];
+    } else {
+        *type = SYNC_ROW_MISSING;
+        *missing_index = position - sync_plan.added_count - sync_plan.updated_count;
+        *index = sync_plan.missing[*missing_index];
+    }
+}
+
+static UiRect sync_button_rect(int index)
+{
+    int width = ScreenWidth();
+    int height = ScreenHeight();
+    int margin = width / 16;
+    int gap = 12;
+    int available = width - 2 * margin;
+    UiRect rect;
+    rect.w = (available - gap) / 2;
+    rect.h = 64;
+    rect.x = margin + index * (rect.w + gap);
+    rect.y = height - 16 - rect.h;
+    return rect;
+}
+
+static void draw_sync(void)
+{
+    int width = ScreenWidth();
+    int margin = width / 16;
+    int visible = sync_visible_rows();
+    size_t total = sync_total_rows();
+    size_t max_top = total > (size_t)visible ? total - (size_t)visible : 0;
+    int row;
+    static const char *const labels[] = {"Cancel", "Apply sync"};
+    if (!sync_active) {
+        screen = SCREEN_LIBRARY;
+        draw_library();
+        return;
+    }
+    if (sync_selected >= total && total > 0) {
+        sync_selected = total - 1;
+    }
+    if (sync_top > max_top) {
+        sync_top = max_top;
+    }
+    ClearScreen();
+    SetFont(title_font, BLACK);
+    DrawTextRect(margin, 10, width - 2 * margin, 42, "PocketBook sync",
+                 ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    SetFont(small_font, DGRAY);
+    snprintf(dialog_text, sizeof(dialog_text), "%lu new, %lu updated, %lu missing",
+             (unsigned long)sync_plan.added_count,
+             (unsigned long)sync_plan.updated_count,
+             (unsigned long)sync_plan.missing_count);
+    DrawTextRect(margin, 54, width - 2 * margin, 24, dialog_text,
+                 ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    DrawTextRect(margin, 82, width - 2 * margin, 24,
+                 "Tick missing books only if you want to erase their local app data.",
+                 ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    DrawTextRect(margin, 110, width - 2 * margin, 24,
+                 "Missing means absent from this scan, not proven deleted.",
+                 ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    DrawLine(margin, UI_SYNC_HEADER_HEIGHT - 6, width - margin, UI_SYNC_HEADER_HEIGHT - 6, BLACK);
+    if (total == 0) {
+        SetFont(body_font, DGRAY);
+        DrawTextRect(margin, UI_SYNC_HEADER_HEIGHT + 40, width - 2 * margin, 160,
+                     "PocketBook library is already up to date.\nNo changes to apply.",
+                     ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
+    } else {
+        for (row = 0; row < visible && sync_top + (size_t)row < total; ++row) {
+            size_t position = sync_top + (size_t)row;
+            size_t index;
+            size_t missing_index;
+            size_t pb_index;
+            int y = UI_SYNC_HEADER_HEIGHT + row * UI_SYNC_ROW_HEIGHT;
+            int selected = position == sync_selected;
+            int progress;
+            SyncRowType type;
+            const char *title;
+            const char *detail = "";
+            sync_row_at(position, &type, &index, &missing_index);
+            if (selected) {
+                FillArea(margin, y, width - 2 * margin, UI_SYNC_ROW_HEIGHT - 4, LGRAY);
+            }
+            DrawRect(margin, y, width - 2 * margin, UI_SYNC_ROW_HEIGHT - 4,
+                     selected ? BLACK : LGRAY);
+            if (type == SYNC_ROW_ADDED) {
+                const PocketBookBook *pb = &pocketbook_library.books[index];
+                title = pb->title[0] != '\0' ? pb->title : pb->path;
+                progress = pocketbook_book_progress(pb);
+                if (progress >= 0) {
+                    snprintf(dialog_text, sizeof(dialog_text), "Add to app - %d%%", progress);
+                    detail = dialog_text;
+                } else {
+                    detail = "Add to app - progress unknown";
+                }
+            } else {
+                const Book *book = &library.books[index];
+                title = book_get(book, BOOK_TITLE);
+                if (type == SYNC_ROW_UPDATED) {
+                    pb_index = sync_plan.local_to_pb[index];
+                    progress = pocketbook_book_progress(&pocketbook_library.books[pb_index]);
+                    if (progress >= 0) {
+                        snprintf(dialog_text, sizeof(dialog_text), "Progress: %d%% -> %d%%",
+                                 book_progress(book), progress);
+                        detail = dialog_text;
+                    } else {
+                        detail = "Update PocketBook link and metadata";
+                    }
+                } else {
+                    detail = "Delete local record? Not found in latest scan.";
+                }
+            }
+            SetFont(bold_font, BLACK);
+            if (type == SYNC_ROW_MISSING) {
+                int checked = sync_delete_missing != NULL && sync_delete_missing[missing_index];
+                DrawRect(margin + 12, y + 12, 28, 28, BLACK);
+                if (checked) {
+                    FillArea(margin + 17, y + 17, 18, 18, BLACK);
+                }
+            } else {
+                DrawTextRect(margin + 10, y + 7, 34, 36, type == SYNC_ROW_ADDED ? "+" : "~",
+                             ALIGN_CENTER | VALIGN_MIDDLE);
+            }
+            DrawTextRect(margin + 52, y + 7, width - 2 * margin - 64, 38, title,
+                         ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
+            SetFont(small_font, DGRAY);
+            DrawTextRect(margin + 52, y + 50, width - 2 * margin - 64, 42, detail,
+                         ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
+        }
+    }
+    for (row = 0; row < 2; ++row) {
+        draw_button(sync_button_rect(row), labels[row]);
+    }
+    FullUpdate();
+}
+
+static void move_sync_selection(int delta)
+{
+    size_t total = sync_total_rows();
+    int visible = sync_visible_rows();
+    if (total == 0) {
+        return;
+    }
+    if (sync_selected >= total) {
+        sync_selected = total - 1;
+    }
+    if (delta < 0) {
+        size_t amount = (size_t)(-delta);
+        sync_selected = amount > sync_selected ? 0 : sync_selected - amount;
+    } else {
+        sync_selected += (size_t)delta;
+        if (sync_selected >= total) {
+            sync_selected = total - 1;
+        }
+    }
+    if (sync_selected < sync_top) {
+        sync_top = sync_selected;
+    }
+    if (sync_selected >= sync_top + (size_t)visible) {
+        sync_top = sync_selected - (size_t)visible + 1;
+    }
+    draw_sync();
+}
+
+static void toggle_sync_missing(void)
+{
+    SyncRowType type;
+    size_t index;
+    size_t missing_index;
+    if (sync_selected >= sync_total_rows()) {
+        return;
+    }
+    sync_row_at(sync_selected, &type, &index, &missing_index);
+    if (type == SYNC_ROW_MISSING && sync_delete_missing != NULL) {
+        sync_delete_missing[missing_index] = (unsigned char)!sync_delete_missing[missing_index];
+        draw_sync();
+    }
+}
+
+static void start_sync(void)
+{
+    char error[256];
+    int failed = 0;
+    clear_sync();
+    ShowHourglassForce();
+    if (pocketbook_library_load(POCKETBOOK_EXPLORER_DB, &pocketbook_library,
+                                error, sizeof(error)) != 0) {
+        failed = 1;
+    } else if (pocketbook_sync_plan_build(&library, &pocketbook_library,
+                                          &sync_plan, error, sizeof(error)) != 0) {
+        failed = 1;
+    } else if (sync_plan.missing_count > 0) {
+        sync_delete_missing = calloc(sync_plan.missing_count, sizeof(*sync_delete_missing));
+        if (sync_delete_missing == NULL) {
+            snprintf(error, sizeof(error), "Out of memory while preparing the sync preview");
+            failed = 1;
+        }
+    }
+    HideHourglass();
+    if (failed) {
+        show_error(error);
+        clear_sync();
+        return;
+    }
+    sync_active = 1;
+    sync_top = 0;
+    sync_selected = 0;
+    screen = SCREEN_SYNC;
+    draw_sync();
+}
+
+static void cancel_sync(void)
+{
+    clear_sync();
+    screen = SCREEN_LIBRARY;
+    draw_library();
+}
+
+static void apply_sync(void)
+{
+    Library updated;
+    char error[256];
+    size_t index;
+    size_t deleted = 0;
+    size_t added = sync_plan.added_count;
+    size_t updated_count = sync_plan.updated_count;
+    if (!sync_active) {
+        return;
+    }
+    if (sync_total_rows() == 0) {
+        cancel_sync();
+        show_message(ICON_INFORMATION, "PocketBook sync", "No changes to apply");
+        return;
+    }
+    if (library_clone(&updated, &library) != 0) {
+        show_error("Out of memory while preparing PocketBook sync");
+        return;
+    }
+    if (pocketbook_sync_apply(&updated, &pocketbook_library, &sync_plan,
+                              sync_delete_missing, error, sizeof(error)) != 0) {
+        library_free(&updated);
+        show_error(error);
+        return;
+    }
+    if (storage_save(storage_path, &updated, error, sizeof(error)) != 0) {
+        library_free(&updated);
+        show_error(error);
+        return;
+    }
+    for (index = 0; index < sync_plan.missing_count; ++index) {
+        if (sync_delete_missing != NULL && sync_delete_missing[index]) {
+            ++deleted;
+        }
+    }
+    library_free(&library);
+    library = updated;
+    clear_sync();
+    screen = SCREEN_LIBRARY;
+    selected_book = 0;
+    top_book = 0;
+    draw_library();
+    snprintf(dialog_text, sizeof(dialog_text), "%lu added, %lu updated, %lu deleted",
+             (unsigned long)added, (unsigned long)updated_count, (unsigned long)deleted);
+    show_message(ICON_INFORMATION, "Sync complete", dialog_text);
+}
+
+static void sync_pointer(int x, int y)
+{
+    int index;
+    int row;
+    size_t position;
+    SyncRowType type;
+    size_t book_index;
+    size_t missing_index;
+    for (index = 0; index < 2; ++index) {
+        if (inside(sync_button_rect(index), x, y)) {
+            if (index == 0) {
+                cancel_sync();
+            } else {
+                apply_sync();
+            }
+            return;
+        }
+    }
+    if (y < UI_SYNC_HEADER_HEIGHT || y >= ScreenHeight() - UI_TOOLBAR_HEIGHT) {
+        return;
+    }
+    row = (y - UI_SYNC_HEADER_HEIGHT) / UI_SYNC_ROW_HEIGHT;
+    if (row >= sync_visible_rows()) {
+        return;
+    }
+    position = sync_top + (size_t)row;
+    if (position >= sync_total_rows()) {
+        return;
+    }
+    sync_selected = position;
+    sync_row_at(position, &type, &book_index, &missing_index);
+    if (type == SYNC_ROW_MISSING && sync_delete_missing != NULL) {
+        sync_delete_missing[missing_index] = (unsigned char)!sync_delete_missing[missing_index];
+    }
+    draw_sync();
+}
+
 static void draw(void)
 {
     if (screen == SCREEN_DETAIL) {
         draw_detail();
+    } else if (screen == SCREEN_SYNC) {
+        draw_sync();
     } else {
         draw_library();
     }
@@ -661,15 +1020,17 @@ static void library_pointer(int x, int y)
     int index;
     int row;
     size_t position;
-    for (index = 0; index < 5; ++index) {
+    for (index = 0; index < UI_MAIN_BUTTON_COUNT; ++index) {
         if (inside(main_button_rect(index), x, y)) {
             if (index == 0) {
-                start_search();
+                start_sync();
             } else if (index == 1) {
-                start_sort();
+                start_search();
             } else if (index == 2) {
-                choose_directory(PICK_IMPORT);
+                start_sort();
             } else if (index == 3) {
+                choose_directory(PICK_IMPORT);
+            } else if (index == 4) {
                 choose_directory(PICK_EXPORT);
             } else {
                 start_add_book();
@@ -719,6 +1080,12 @@ static int main_handler(int type, int par1, int par2)
         bold_font = OpenFont(DEFAULTFONTB, 25, 1);
         library_init(&library);
         library_view_init(&view);
+        pocketbook_library_init(&pocketbook_library);
+        pocketbook_sync_plan_init(&sync_plan);
+        sync_delete_missing = NULL;
+        sync_top = 0;
+        sync_selected = 0;
+        sync_active = 0;
         sort_mode = VIEW_SORT_LATEST_ADDED;
         search_query[0] = '\0';
         screen = SCREEN_LIBRARY;
@@ -736,6 +1103,8 @@ static int main_handler(int type, int par1, int par2)
     case EVT_POINTERUP:
         if (screen == SCREEN_DETAIL) {
             detail_pointer(par1, par2);
+        } else if (screen == SCREEN_SYNC) {
+            sync_pointer(par1, par2);
         } else {
             library_pointer(par1, par2);
         }
@@ -748,8 +1117,18 @@ static int main_handler(int type, int par1, int par2)
             if (screen == SCREEN_DETAIL) {
                 screen = SCREEN_LIBRARY;
                 draw_library();
+            } else if (screen == SCREEN_SYNC) {
+                cancel_sync();
             } else {
                 CloseApp();
+            }
+        } else if (screen == SCREEN_SYNC) {
+            if (par1 == IV_KEY_UP || par1 == IV_KEY_PREV) {
+                move_sync_selection(-1);
+            } else if (par1 == IV_KEY_DOWN || par1 == IV_KEY_NEXT) {
+                move_sync_selection(1);
+            } else if (par1 == IV_KEY_OK) {
+                toggle_sync_missing();
             }
         } else if (screen == SCREEN_LIBRARY) {
             if (par1 == IV_KEY_UP || par1 == IV_KEY_PREV) {
@@ -774,6 +1153,7 @@ static int main_handler(int type, int par1, int par2)
         break;
 
     case EVT_EXIT:
+        clear_sync();
         library_view_free(&view);
         library_free(&library);
         if (title_font != NULL) {
