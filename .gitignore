@@ -1,0 +1,5 @@
+/build*/
+/sdk/
+*.app
+*.tmp
+.DS_Store

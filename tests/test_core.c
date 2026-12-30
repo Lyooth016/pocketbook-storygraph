@@ -1,0 +1,180 @@
+#include "csv.h"
+#include "model.h"
+#include "storage.h"
+#include "storygraph.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition) do { \
+    if (!(condition)) { \
+        fprintf(stderr, "Check failed at %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+        return 1; \
+    } \
+} while (0)
+
+static const char *cell(const CsvTable *table, size_t row, const char *header)
+{
+    int column = csv_find_header(table, header);
+    return column < 0 ? NULL : csv_cell(table, row, (size_t)column);
+}
+
+static Book *find_title(Library *library, const char *title)
+{
+    size_t index;
+    for (index = 0; index < library->count; ++index) {
+        if (strcmp(book_get(&library->books[index], BOOK_TITLE), title) == 0) {
+            return &library->books[index];
+        }
+    }
+    return NULL;
+}
+
+static int test_csv_parser(void)
+{
+    const char input[] = "\xef\xbb\xbfTitle,Authors,Review\r\n\"A, B\",\"Jane \"\"J\"\" Doe\",\"line one\nline two\"\r\n";
+    CsvTable table;
+    char error[128];
+    csv_table_init(&table);
+    CHECK(csv_parse(input, sizeof(input) - 1, &table, error, sizeof(error)) == 0);
+    CHECK(table.count == 2);
+    CHECK(strcmp(csv_cell(&table, 0, 0), "Title") == 0);
+    CHECK(strcmp(csv_cell(&table, 1, 0), "A, B") == 0);
+    CHECK(strcmp(csv_cell(&table, 1, 1), "Jane \"J\" Doe") == 0);
+    CHECK(strcmp(csv_cell(&table, 1, 2), "line one\nline two") == 0);
+    csv_table_free(&table);
+    return 0;
+}
+
+static int test_import_export_and_storage(const char *fixture, const char *storage_path)
+{
+    Library library;
+    Library loaded;
+    CsvTable input;
+    CsvTable output;
+    StorygraphImportResult result;
+    Book *book;
+    char error[256];
+    size_t index;
+
+    library_init(&library);
+    csv_table_init(&input);
+    csv_table_init(&output);
+    CHECK(csv_parse_file(fixture, &input, error, sizeof(error)) == 0);
+    CHECK(storygraph_import(&library, &input, &result, error, sizeof(error)) == 0);
+    CHECK(result.added == 3);
+    CHECK(result.updated == 0);
+    CHECK(result.skipped == 1);
+    CHECK(library.count == 3);
+
+    book = find_title(&library, "A & B");
+    CHECK(book != NULL);
+    CHECK(strcmp(book_get(book, BOOK_AUTHORS), "Jane Doe, John Smith") == 0);
+    CHECK(strcmp(book_status_shelf(book), "currently-reading") == 0);
+    CHECK(book_set_progress(book, 42) == 0);
+    CHECK(book_cycle_rating(book) == 0);
+    CHECK(book_progress(book) == 42);
+    CHECK(book_rating(book) == 1);
+
+    CHECK(storygraph_import(&library, &input, &result, error, sizeof(error)) == 0);
+    CHECK(result.added == 0);
+    CHECK(result.updated == 3);
+    CHECK(result.skipped == 1);
+    book = find_title(&library, "A & B");
+    CHECK(book != NULL);
+    CHECK(book_progress(book) == 42);
+    CHECK(book_rating(book) == 1);
+    CHECK(strcmp(book_status_shelf(book), "currently-reading") == 0);
+
+    CHECK(storygraph_export_import(&library, &output, error, sizeof(error)) == 0);
+    CHECK(output.count == 4);
+    CHECK(strcmp(cell(&output, 0, "Title"), "Title") == 0);
+    CHECK(strcmp(cell(&output, 0, "Exclusive Shelf"), "Exclusive Shelf") == 0);
+    CHECK(strcmp(cell(&output, 0, "Read Count"), "Read Count") == 0);
+    CHECK(strcmp(cell(&output, 1, "ISBN13"), "9780441478125") == 0);
+    CHECK(strcmp(cell(&output, 1, "My Rating"), "4.25") == 0);
+    CHECK(strcmp(cell(&output, 1, "Exclusive Shelf"), "read") == 0);
+    CHECK(strcmp(cell(&output, 1, "Owned Copies"), "1") == 0);
+    CHECK(strcmp(cell(&output, 2, "Author"), "Jane Doe") == 0);
+    CHECK(strcmp(cell(&output, 2, "Additional Authors"), "John Smith") == 0);
+    CHECK(strcmp(cell(&output, 2, "ISBN"), "0306406152") == 0);
+    CHECK(strcmp(cell(&output, 2, "My Rating"), "1") == 0);
+    CHECK(strcmp(cell(&output, 3, "ISBN"), "") == 0);
+    CHECK(strcmp(cell(&output, 3, "ISBN13"), "") == 0);
+    CHECK(strcmp(cell(&output, 3, "Exclusive Shelf"), "did-not-finish") == 0);
+    csv_table_free(&output);
+    csv_table_init(&output);
+
+    CHECK(storygraph_export_backup(&library, &output, error, sizeof(error)) == 0);
+    library_init(&loaded);
+    CHECK(storygraph_load_backup(&loaded, &output, error, sizeof(error)) == 0);
+    CHECK(loaded.count == library.count);
+    book = find_title(&loaded, "A & B");
+    CHECK(book != NULL);
+    CHECK(book_progress(book) == 42);
+    CHECK(strstr(book_get(book, BOOK_REVIEW), "Second line") != NULL);
+    library_free(&loaded);
+    csv_table_free(&output);
+    csv_table_init(&output);
+
+    CHECK(storage_save(storage_path, &library, error, sizeof(error)) == 0);
+    library_init(&loaded);
+    CHECK(storage_load(storage_path, &loaded, error, sizeof(error)) == 0);
+    CHECK(loaded.count == 3);
+    book = find_title(&loaded, "A & B");
+    CHECK(book != NULL);
+    CHECK(book_progress(book) == 42);
+    CHECK(book_set_progress(book, 43) == 0);
+    library_free(&loaded);
+    CHECK(storage_save(storage_path, &library, error, sizeof(error)) == 0);
+
+    for (index = 0; index < library.count; ++index) {
+        CHECK(book_get(&library.books[index], BOOK_TITLE)[0] != '\0');
+    }
+    remove(storage_path);
+    library_free(&loaded);
+    library_free(&library);
+    csv_table_free(&input);
+    csv_table_free(&output);
+    return 0;
+}
+
+static int test_status_and_rating(void)
+{
+    Book book;
+    book_init(&book);
+    CHECK(book_set(&book, BOOK_TITLE, "Example") == 0);
+    CHECK(book_set(&book, BOOK_READ_STATUS, "to-read") == 0);
+    CHECK(book_cycle_status(&book) == 0);
+    CHECK(strcmp(book_status_shelf(&book), "currently-reading") == 0);
+    CHECK(book_cycle_status(&book) == 0);
+    CHECK(strcmp(book_status_shelf(&book), "read") == 0);
+    CHECK(book_progress(&book) == 100);
+    CHECK(book_set_progress(&book, 80) == 0);
+    CHECK(strcmp(book_status_shelf(&book), "currently-reading") == 0);
+    CHECK(book_cycle_status(&book) == 0);
+    CHECK(strcmp(book_status_shelf(&book), "read") == 0);
+    CHECK(book_cycle_status(&book) == 0);
+    CHECK(strcmp(book_status_shelf(&book), "did-not-finish") == 0);
+    CHECK(book_cycle_status(&book) == 0);
+    CHECK(strcmp(book_status_shelf(&book), "to-read") == 0);
+    CHECK(book_progress(&book) == 0);
+    book_free(&book);
+    return 0;
+}
+
+int main(int argc, char **argv)
+{
+    if (argc != 3) {
+        fprintf(stderr, "Usage: test_core FIXTURE STORAGE_PATH\n");
+        return 2;
+    }
+    if (test_csv_parser() != 0 ||
+        test_import_export_and_storage(argv[1], argv[2]) != 0 ||
+        test_status_and_rating() != 0) {
+        return 1;
+    }
+    puts("All core tests passed");
+    return 0;
+}
