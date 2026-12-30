@@ -26,6 +26,11 @@ static int close_app_count;
 static int close_font_count;
 static int active_task = -1;
 static int font_count;
+static int font_sizes[4];
+static int themes_text_seen;
+static int tags_text_seen;
+static int decimal_text_seen;
+static int fraction_text_seen;
 static ifont fonts[4];
 static imenu *last_menu;
 static char keyboard_title[128];
@@ -104,18 +109,29 @@ void DrawTextRect(int x, int y, int w, int h, const char *text, int flags)
     (void)y;
     (void)w;
     (void)h;
-    (void)text;
     (void)flags;
+    if (strncmp(text, "Themes/tropes:", 14) == 0) {
+        themes_text_seen = 1;
+    }
+    if (strncmp(text, "Tags:", 5) == 0) {
+        tags_text_seen = 1;
+    }
+    if (strcmp(text, "Decimal") == 0) {
+        decimal_text_seen = 1;
+    }
+    if (strcmp(text, "Fraction") == 0) {
+        fraction_text_seen = 1;
+    }
 }
 
 ifont *OpenFont(const char *name, int size, int aa)
 {
     (void)name;
-    (void)size;
     (void)aa;
     if (font_count >= 4) {
         return NULL;
     }
+    font_sizes[font_count] = size;
     return &fonts[font_count++];
 }
 
@@ -308,6 +324,28 @@ static int prepare_sync_rows(void)
     return 0;
 }
 
+static int check_detail_layout(void)
+{
+    UiRect progress = detail_button_rect(0);
+    UiRect status = detail_button_rect(2);
+    UiRect rating = detail_button_rect(3);
+    UiRect back = detail_button_rect(6);
+    UiRect divider = detail_divider_rect(0);
+    CHECK(progress.y == detail_button_rect(1).y);
+    CHECK(status.y == detail_button_rect(5).y);
+    CHECK(rating.y == detail_button_rect(4).y);
+    CHECK(progress.y < status.y);
+    CHECK(status.y < rating.y);
+    CHECK(rating.y < back.y);
+    CHECK(divider.y + divider.h <= progress.y);
+    CHECK(detail_divider_rect(1).y == detail_divider_rect(2).y);
+    CHECK(detail_divider_rect(1).x < detail_divider_rect(2).x);
+    divider = detail_divider_rect(3);
+    CHECK(divider.y + divider.h <= rating.y);
+    CHECK(detail_review_rect().y + detail_review_rect().h <= detail_divider_rect(0).y);
+    return 0;
+}
+
 static int run_test(void)
 {
     int count;
@@ -324,6 +362,10 @@ static int run_test(void)
     CHECK(active_task == 42);
     CHECK(panel_type == PANEL_DISABLED);
     CHECK(font_count == 4);
+    CHECK(font_sizes[0] == 42);
+    CHECK(font_sizes[1] == 30);
+    CHECK(font_sizes[2] == 23);
+    CHECK(font_sizes[3] == 28);
     CHECK(main_event_handler == NULL);
     for (index = 0; index < 20; ++index) {
         add_test_book(index);
@@ -425,7 +467,16 @@ static int run_test(void)
     top_book = 0;
     selected_book = view.indices[0];
     screen = SCREEN_DETAIL;
+    themes_text_seen = 0;
+    tags_text_seen = 0;
+    decimal_text_seen = 0;
+    fraction_text_seen = 0;
     draw_detail();
+    CHECK(themes_text_seen == 1);
+    CHECK(tags_text_seen == 0);
+    CHECK(decimal_text_seen == 1);
+    CHECK(fraction_text_seen == 0);
+    CHECK(check_detail_layout() == 0);
     CHECK(book_set(&library.books[selected_book], BOOK_STAR_RATING, "0") == 0);
     count = open_menu_count;
     CHECK(tap_detail_button(3) == 1);

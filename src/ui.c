@@ -29,6 +29,12 @@
 #define UI_SYNC_ROW_HEIGHT 104
 #define UI_MAIN_BUTTON_COUNT 6
 #define UI_DETAIL_BUTTON_COUNT 7
+#define UI_DETAIL_BUTTON_HEIGHT 62
+#define UI_DETAIL_ROW_GAP 10
+#define UI_DETAIL_DIVIDER_HEIGHT 28
+#define UI_DETAIL_DIVIDER_GAP 4
+#define UI_DETAIL_REVIEW_Y 464
+#define UI_DETAIL_REVIEW_HEIGHT 127
 #define UI_REVIEW_BUTTON_COUNT 5
 #define UI_REVIEW_HEADER_HEIGHT 150
 #define UI_REVIEW_TOOLBAR_HEIGHT 280
@@ -216,9 +222,74 @@ static UiRect grid_button_rect(int index, int count)
     return rect;
 }
 
+static int detail_row_y(int row)
+{
+    int y = ScreenHeight() - ScreenWidth() / 16 - UI_DETAIL_BUTTON_HEIGHT;
+    if (row == 3) {
+        return y;
+    }
+    y -= UI_DETAIL_ROW_GAP + UI_DETAIL_BUTTON_HEIGHT;
+    if (row == 2) {
+        return y;
+    }
+    y -= UI_DETAIL_ROW_GAP + UI_DETAIL_BUTTON_HEIGHT + UI_DETAIL_DIVIDER_GAP + UI_DETAIL_DIVIDER_HEIGHT;
+    if (row == 1) {
+        return y;
+    }
+    return y - UI_DETAIL_ROW_GAP - UI_DETAIL_BUTTON_HEIGHT - UI_DETAIL_DIVIDER_GAP - UI_DETAIL_DIVIDER_HEIGHT;
+}
+
 static UiRect detail_button_rect(int index)
 {
-    return grid_button_rect(index, UI_DETAIL_BUTTON_COUNT);
+    int width = ScreenWidth();
+    int margin = width / 16;
+    int available = width - 2 * margin;
+    int row;
+    int right = 0;
+    int full = 0;
+    UiRect rect;
+    if (index == 6) {
+        row = 3;
+        full = 1;
+    } else if (index == 0 || index == 1) {
+        row = 0;
+        right = index == 1;
+    } else if (index == 2 || index == 5) {
+        row = 1;
+        right = index == 5;
+    } else {
+        row = 2;
+        right = index == 4;
+    }
+    rect.h = UI_DETAIL_BUTTON_HEIGHT;
+    rect.y = detail_row_y(row);
+    if (full) {
+        rect.x = margin;
+        rect.w = available;
+    } else {
+        rect.w = (available - UI_DETAIL_ROW_GAP) / 2;
+        rect.x = margin + right * (rect.w + UI_DETAIL_ROW_GAP);
+    }
+    return rect;
+}
+
+static UiRect detail_divider_rect(int group)
+{
+    int width = ScreenWidth();
+    int margin = width / 16;
+    int available = width - 2 * margin;
+    int row = group == 0 ? 0 : group == 3 ? 2 : 1;
+    UiRect rect;
+    rect.h = UI_DETAIL_DIVIDER_HEIGHT;
+    rect.y = detail_row_y(row) - UI_DETAIL_DIVIDER_GAP - UI_DETAIL_DIVIDER_HEIGHT;
+    if (group == 0 || group == 3) {
+        rect.x = margin;
+        rect.w = available;
+    } else {
+        rect.w = (available - UI_DETAIL_ROW_GAP) / 2;
+        rect.x = margin + (group == 2) * (rect.w + UI_DETAIL_ROW_GAP);
+    }
+    return rect;
 }
 
 static UiRect review_button_rect(int index)
@@ -232,9 +303,9 @@ static UiRect detail_review_rect(void)
     int margin = width / 16;
     UiRect rect;
     rect.x = margin;
-    rect.y = 464;
+    rect.y = UI_DETAIL_REVIEW_Y;
     rect.w = width - 2 * margin;
-    rect.h = 210;
+    rect.h = UI_DETAIL_REVIEW_HEIGHT;
     return rect;
 }
 
@@ -244,6 +315,14 @@ static void draw_button(UiRect rect, const char *label)
     DrawRect(rect.x, rect.y, rect.w, rect.h, BLACK);
     SetFont(body_font, BLACK);
     DrawTextRect(rect.x + 6, rect.y + 4, rect.w - 12, rect.h - 8, label, ALIGN_CENTER | VALIGN_MIDDLE | ALIGN_FIT);
+}
+
+static void draw_divider(UiRect rect, const char *label)
+{
+    SetFont(bold_font, BLACK);
+    DrawTextRect(rect.x, rect.y, rect.w, rect.h - 4, label,
+                 ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
+    DrawLine(rect.x, rect.y + rect.h - 1, rect.x + rect.w, rect.y + rect.h - 1, BLACK);
 }
 
 static int visible_rows(void)
@@ -383,7 +462,8 @@ static void draw_detail(void)
     int bar_width = width - 2 * margin;
     const Book *book;
     const char *review;
-    static const char *const labels[] = {"-5%", "+5%", "Status", "Stars", "Fraction", "Review", "Back"};
+    UiRect review_rect;
+    static const char *const labels[] = {"-5%", "+5%", "Status", "Stars", "Decimal", "Review", "Back"};
     int index;
 
     if (selected_book >= library.count) {
@@ -393,6 +473,7 @@ static void draw_detail(void)
     }
     book = &library.books[selected_book];
     progress = book_progress(book);
+    review_rect = detail_review_rect();
     ClearScreen();
     SetFont(title_font, BLACK);
     DrawTextRect(margin, 18, width - 2 * margin, 88, book_get(book, BOOK_TITLE), ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
@@ -415,14 +496,18 @@ static void draw_detail(void)
     snprintf(dialog_text, sizeof(dialog_text), "Last read: %s",
              book_get(book, BOOK_LAST_DATE_READ)[0] == '\0' ? "-" : book_get(book, BOOK_LAST_DATE_READ));
     DrawTextRect(margin, 352, width - 2 * margin, 30, dialog_text, ALIGN_LEFT | VALIGN_MIDDLE);
-    snprintf(dialog_text, sizeof(dialog_text), "Tags: %s",
+    snprintf(dialog_text, sizeof(dialog_text), "Themes/tropes: %s",
              book_get(book, BOOK_TAGS)[0] == '\0' ? "-" : book_get(book, BOOK_TAGS));
     DrawTextRect(margin, 392, width - 2 * margin, 64, dialog_text, ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
-    DrawTextRect(margin, 464, width - 2 * margin, 26, "Review:", ALIGN_LEFT | VALIGN_MIDDLE);
+    DrawTextRect(review_rect.x, review_rect.y, review_rect.w, 26, "Review:", ALIGN_LEFT | VALIGN_MIDDLE);
     review = book_get(book, BOOK_REVIEW);
-    DrawTextRect(margin, 494, width - 2 * margin, 180,
+    DrawTextRect(review_rect.x, review_rect.y + 30, review_rect.w, review_rect.h - 30,
                  review[0] == '\0' ? "-" : review, ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
 
+    draw_divider(detail_divider_rect(0), "Progress");
+    draw_divider(detail_divider_rect(1), "Status");
+    draw_divider(detail_divider_rect(2), "Review");
+    draw_divider(detail_divider_rect(3), "Rating");
     for (index = 0; index < UI_DETAIL_BUTTON_COUNT; ++index) {
         draw_button(detail_button_rect(index), labels[index]);
     }
@@ -982,10 +1067,10 @@ static void draw_review(void)
     }
     ClearScreen();
     SetFont(title_font, BLACK);
-    DrawTextRect(margin, 14, width - 2 * margin, 46, "Review (plain text)",
+    DrawTextRect(margin, 10, width - 2 * margin, 50, "Review (plain text)",
                  ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
     SetFont(small_font, DGRAY);
-    DrawTextRect(margin, 64, width - 2 * margin, 44,
+    DrawTextRect(margin, 64, width - 2 * margin, 52,
                  "Tap a line to edit it. Tap empty space or Add line to append a paragraph.",
                  ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
     if (review_line_count > 0) {
@@ -996,7 +1081,7 @@ static void draw_review(void)
         snprintf(dialog_text, sizeof(dialog_text), "Lines %lu-%lu of %lu",
                  (unsigned long)review_top + 1, (unsigned long)end,
                  (unsigned long)review_line_count);
-        DrawTextRect(margin, 112, width - 2 * margin, 24, dialog_text,
+        DrawTextRect(margin, 118, width - 2 * margin, 22, dialog_text,
                      ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
     }
     DrawLine(margin, UI_REVIEW_HEADER_HEIGHT - 8, width - margin, UI_REVIEW_HEADER_HEIGHT - 8, BLACK);
@@ -1940,10 +2025,10 @@ static int main_handler(int type, int par1, int par2)
             SetActiveTask(GetCurrentTask(), 0);
         }
         SetPanelType(PANEL_DISABLED);
-        title_font = OpenFont(DEFAULTFONTB, 38, 1);
-        body_font = OpenFont(DEFAULTFONT, 27, 1);
-        small_font = OpenFont(DEFAULTFONT, 21, 1);
-        bold_font = OpenFont(DEFAULTFONTB, 25, 1);
+        title_font = OpenFont(DEFAULTFONTB, 42, 1);
+        body_font = OpenFont(DEFAULTFONT, 30, 1);
+        small_font = OpenFont(DEFAULTFONT, 23, 1);
+        bold_font = OpenFont(DEFAULTFONTB, 28, 1);
         library_init(&library);
         library_view_init(&view);
         pocketbook_library_init(&pocketbook_library);
