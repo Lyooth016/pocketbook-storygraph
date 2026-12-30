@@ -152,7 +152,6 @@ int storygraph_import(Library *library, const CsvTable *table, StorygraphImportR
     int columns[BOOK_FIELD_COUNT];
     int field;
     size_t row_index;
-    int title_column;
 
     result->added = 0;
     result->updated = 0;
@@ -167,9 +166,8 @@ int storygraph_import(Library *library, const CsvTable *table, StorygraphImportR
     for (field = 0; field <= BOOK_OWNED; ++field) {
         columns[field] = csv_find_header(table, book_field_header((BookField)field));
     }
-    title_column = columns[BOOK_TITLE];
-    if (title_column < 0) {
-        set_error(error, error_size, "The CSV is missing the required Title header");
+    if (columns[BOOK_TITLE] < 0 || columns[BOOK_AUTHORS] < 0 || columns[BOOK_READ_STATUS] < 0) {
+        set_error(error, error_size, "StoryGraph CSV requires Title, Authors, and Read Status headers");
         return -1;
     }
 
@@ -390,7 +388,11 @@ int storygraph_export_import(const Library *library, CsvTable *table, char *erro
         if (is_blank(read_count)) {
             read_count = text_equal(shelf, "read") ? "1" : "0";
         }
-        format_date(book_get(book, BOOK_LAST_DATE_READ), 0, date_read);
+        if (text_equal(shelf, "read")) {
+            format_date(book_get(book, BOOK_LAST_DATE_READ), 0, date_read);
+        } else {
+            date_read[0] = '\0';
+        }
         format_date(book_get(book, BOOK_DATE_ADDED), 1, date_added);
 
         cells[0] = book_get(book, BOOK_TITLE);

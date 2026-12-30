@@ -96,6 +96,8 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(strcmp(cell(&output, 1, "My Rating"), "4.25") == 0);
     CHECK(strcmp(cell(&output, 1, "Exclusive Shelf"), "read") == 0);
     CHECK(strcmp(cell(&output, 1, "Owned Copies"), "1") == 0);
+    CHECK(strcmp(cell(&output, 1, "Date Read"), "2024/01/20") == 0);
+    CHECK(strcmp(cell(&output, 2, "Date Read"), "") == 0);
     CHECK(strcmp(cell(&output, 2, "Author"), "Jane Doe") == 0);
     CHECK(strcmp(cell(&output, 2, "Additional Authors"), "John Smith") == 0);
     CHECK(strcmp(cell(&output, 2, "ISBN"), "0306406152") == 0);
@@ -140,6 +142,24 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     return 0;
 }
 
+static int test_rejects_non_storygraph(void)
+{
+    const char input[] = "Title,Author,Exclusive Shelf\n\"Example\",\"Jane Doe\",\"read\"\n";
+    CsvTable table;
+    Library library;
+    StorygraphImportResult result;
+    char error[128];
+    csv_table_init(&table);
+    library_init(&library);
+    CHECK(csv_parse(input, sizeof(input) - 1, &table, error, sizeof(error)) == 0);
+    CHECK(storygraph_import(&library, &table, &result, error, sizeof(error)) == -1);
+    CHECK(strstr(error, "Authors") != NULL);
+    CHECK(library.count == 0);
+    library_free(&library);
+    csv_table_free(&table);
+    return 0;
+}
+
 static int test_status_and_rating(void)
 {
     Book book;
@@ -172,6 +192,7 @@ int main(int argc, char **argv)
     }
     if (test_csv_parser() != 0 ||
         test_import_export_and_storage(argv[1], argv[2]) != 0 ||
+        test_rejects_non_storygraph() != 0 ||
         test_status_and_rating() != 0) {
         return 1;
     }
