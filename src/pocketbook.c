@@ -376,21 +376,33 @@ static int metadata_matches(const PocketBookBook *pb, const Book *local)
            text_equal(pb->authors, book_get(local, BOOK_AUTHORS));
 }
 
-static size_t find_unique_local_match(const Library *local, const PocketBookBook *pb,
-                                      const size_t *local_to_pb)
+static size_t find_unique_file_match(const Library *local, const PocketBookBook *pb,
+                                     const size_t *local_to_pb)
 {
     size_t index;
     size_t match = POCKETBOOK_NO_MATCH;
     for (index = 0; index < local->count; ++index) {
-        long long linked_id;
-        if (local_to_pb[index] != POCKETBOOK_NO_MATCH) {
+        if (local_to_pb[index] == POCKETBOOK_NO_MATCH &&
+            file_identity_matches(pb, &local->books[index])) {
+            if (match != POCKETBOOK_NO_MATCH) {
+                return POCKETBOOK_NO_MATCH;
+            }
+            match = index;
+        }
+    }
+    return match;
+}
+
+static size_t find_unique_metadata_match(const Library *local, const PocketBookBook *pb,
+                                         const size_t *local_to_pb)
+{
+    size_t index;
+    size_t match = POCKETBOOK_NO_MATCH;
+    for (index = 0; index < local->count; ++index) {
+        if (local_to_pb[index] != POCKETBOOK_NO_MATCH || pocketbook_linked(&local->books[index])) {
             continue;
         }
-        if (parse_integer(book_get(&local->books[index], BOOK_PB_BOOK_ID), &linked_id) && linked_id > 0) {
-            continue;
-        }
-        if (file_identity_matches(pb, &local->books[index]) ||
-            metadata_matches(pb, &local->books[index])) {
+        if (metadata_matches(pb, &local->books[index])) {
             if (match != POCKETBOOK_NO_MATCH) {
                 return POCKETBOOK_NO_MATCH;
             }
@@ -496,7 +508,18 @@ int pocketbook_sync_plan_build(const Library *local, const PocketBookLibrary *po
         if (pb_matched[index]) {
             continue;
         }
-        local_index = find_unique_local_match(local, &pocketbook->books[index], plan->local_to_pb);
+        local_index = find_unique_file_match(local, &pocketbook->books[index], plan->local_to_pb);
+        if (local_index != POCKETBOOK_NO_MATCH) {
+            plan->local_to_pb[local_index] = index;
+            pb_matched[index] = 1;
+        }
+    }
+    for (index = 0; index < pocketbook->count; ++index) {
+        size_t local_index;
+        if (pb_matched[index]) {
+            continue;
+        }
+        local_index = find_unique_metadata_match(local, &pocketbook->books[index], plan->local_to_pb);
         if (local_index != POCKETBOOK_NO_MATCH) {
             plan->local_to_pb[local_index] = index;
             pb_matched[index] = 1;

@@ -334,13 +334,50 @@ static int test_sync(const char *path)
     return result;
 }
 
+static int test_stale_identity(void)
+{
+    Library local;
+    PocketBookLibrary pocketbook;
+    PocketBookBook pocketbook_book;
+    PocketBookSyncPlan plan;
+    char error[128];
+    library_init(&local);
+    pocketbook_library_init(&pocketbook);
+    pocketbook_sync_plan_init(&plan);
+    memset(&pocketbook_book, 0, sizeof(pocketbook_book));
+    pocketbook_book.id = 2;
+    pocketbook_book.file_id = 102;
+    pocketbook_book.title = (char *)"Beta";
+    pocketbook_book.authors = (char *)"Author B";
+    pocketbook_book.series = (char *)"";
+    pocketbook_book.isbn = (char *)"";
+    pocketbook_book.format = (char *)"epub";
+    pocketbook_book.path = (char *)"/mnt/ext1/books/beta.epub";
+    pocketbook_book.fast_hash = (char *)"NEW-HASH";
+    pocketbook.books = &pocketbook_book;
+    pocketbook.count = 1;
+    pocketbook.capacity = 1;
+    CHECK(add_local(&local, "Beta", "Author B", "currently-reading", 20) == 0);
+    CHECK(book_set(&local.books[0], BOOK_PB_FILE_ID, "999") == 0);
+    CHECK(book_set(&local.books[0], BOOK_PB_PATH, "/old/beta.epub") == 0);
+    CHECK(book_set(&local.books[0], BOOK_PB_FAST_HASH, "OLD-HASH") == 0);
+    CHECK(pocketbook_sync_plan_build(&local, &pocketbook, &plan, error, sizeof(error)) == 0);
+    CHECK(plan.added_count == 1);
+    CHECK(plan.updated_count == 0);
+    CHECK(plan.missing_count == 1);
+    CHECK(plan.local_to_pb[0] == POCKETBOOK_NO_MATCH);
+    pocketbook_sync_plan_free(&plan);
+    library_free(&local);
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 2) {
         fprintf(stderr, "Usage: test_pocketbook FIXTURE_DB\n");
         return 2;
     }
-    if (test_sync(argv[1]) != 0) {
+    if (test_sync(argv[1]) != 0 || test_stale_identity() != 0) {
         return 1;
     }
     puts("All PocketBook sync tests passed");
