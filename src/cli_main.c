@@ -120,7 +120,7 @@ static int command_export(const char *path, const char *import_path, const char 
     }
     csv_table_init(&table);
     if (storygraph_export_import(&library, &table, error, sizeof(error)) != 0 ||
-        csv_write_file(import_path, &table, error, sizeof(error)) != 0) {
+        csv_write_file_crlf(import_path, &table, error, sizeof(error)) != 0) {
         fprintf(stderr, "%s\n", error);
         goto cleanup;
     }

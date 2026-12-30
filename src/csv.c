@@ -365,7 +365,8 @@ static int write_cell(FILE *file, const char *value)
     return 0;
 }
 
-int csv_write_file(const char *path, const CsvTable *table, char *error, size_t error_size)
+static int write_file_with_ending(const char *path, const CsvTable *table, const char *line_ending,
+                                  char *error, size_t error_size)
 {
     FILE *file = fopen(path, "wb");
     size_t row_index;
@@ -384,7 +385,7 @@ int csv_write_file(const char *path, const CsvTable *table, char *error, size_t 
                 goto write_error;
             }
         }
-        if (fputc('\n', file) == EOF) {
+        if (fputs(line_ending, file) == EOF) {
             goto write_error;
         }
     }
@@ -398,6 +399,16 @@ write_error:
     set_error(error, error_size, "Cannot write %s: %s", path, strerror(errno));
     fclose(file);
     return -1;
+}
+
+int csv_write_file(const char *path, const CsvTable *table, char *error, size_t error_size)
+{
+    return write_file_with_ending(path, table, "\n", error, error_size);
+}
+
+int csv_write_file_crlf(const char *path, const CsvTable *table, char *error, size_t error_size)
+{
+    return write_file_with_ending(path, table, "\r\n", error, error_size);
 }
 
 const char *csv_cell(const CsvTable *table, size_t row, size_t column)

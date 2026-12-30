@@ -20,6 +20,41 @@ static const char *cell(const CsvTable *table, size_t row, const char *header)
     return column < 0 ? NULL : csv_cell(table, row, (size_t)column);
 }
 
+static const char goodreads_header[] =
+    "Book Id,Title,Author,Author l-f,Additional Authors,ISBN,ISBN13,My Rating,Average Rating,Publisher,Binding,Number of Pages,Year Published,Original Publication Year,Date Read,Date Added,Bookshelves,Bookshelves with positions,Exclusive Shelf,My Review,Spoiler,Private Notes,Read Count,Owned Copies\r\n";
+
+static int check_crlf_file(const char *path)
+{
+    FILE *file = fopen(path, "rb");
+    unsigned char data[8192];
+    size_t length;
+    size_t index;
+    int quoted = 0;
+    CHECK(file != NULL);
+    length = fread(data, 1, sizeof(data), file);
+    CHECK(!ferror(file));
+    CHECK(length < sizeof(data));
+    CHECK(fclose(file) == 0);
+    CHECK(length >= sizeof(goodreads_header) - 1);
+    CHECK(memcmp(data, goodreads_header, sizeof(goodreads_header) - 1) == 0);
+    for (index = 0; index < length; ++index) {
+        if (data[index] == '"') {
+            if (quoted && index + 1 < length && data[index + 1] == '"') {
+                ++index;
+                continue;
+            }
+            quoted = !quoted;
+        } else if (!quoted && data[index] == '\r') {
+            CHECK(index + 1 < length && data[index + 1] == '\n');
+        } else if (!quoted && data[index] == '\n') {
+            CHECK(index > 0 && data[index - 1] == '\r');
+        }
+    }
+    CHECK(!quoted);
+    CHECK(length >= 2 && data[length - 2] == '\r' && data[length - 1] == '\n');
+    return 0;
+}
+
 static Book *find_title(Library *library, const char *title)
 {
     size_t index;
@@ -56,6 +91,8 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     StorygraphImportResult result;
     Book *book;
     char error[256];
+    char import_path[1024];
+    int written;
     size_t index;
 
     library_init(&library);
@@ -89,9 +126,15 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(strcmp(book_status_shelf(book), "currently-reading") == 0);
     CHECK(strcmp(book_get(book, BOOK_REVIEW), "Local first line\n\nLocal third line") == 0);
 
+    book = find_title(&library, "Unfinished Example");
+    CHECK(book != NULL);
+    CHECK(book_set(book, BOOK_AUTHORS, "") == 0);
     CHECK(storygraph_export_import(&library, &output, error, sizeof(error)) == 0);
     CHECK(output.count == 4);
-    CHECK(output.rows[0].count == 22);
+    CHECK(output.rows[0].count == 24);
+    for (index = 1; index < output.count; ++index) {
+        CHECK(output.rows[index].count == 24);
+    }
     CHECK(strcmp(cell(&output, 0, "Title"), "Title") == 0);
     CHECK(strcmp(cell(&output, 0, "Exclusive Shelf"), "Exclusive Shelf") == 0);
     CHECK(strcmp(cell(&output, 0, "Read Count"), "Read Count") == 0);
@@ -110,6 +153,14 @@ static int test_import_export_and_storage(const char *fixture, const char *stora
     CHECK(strcmp(cell(&output, 3, "ISBN"), "") == 0);
     CHECK(strcmp(cell(&output, 3, "ISBN13"), "") == 0);
     CHECK(strcmp(cell(&output, 3, "Exclusive Shelf"), "did-not-finish") == 0);
+    CHECK(strcmp(cell(&output, 1, "Book Id"), "") == 0);
+    CHECK(strcmp(cell(&output, 1, "Author l-f"), "") == 0);
+    CHECK(strcmp(cell(&output, 3, "Author"), "Unknown") == 0);
+    written = snprintf(import_path, sizeof(import_path), "%s.import", storage_path);
+    CHECK(written > 0 && (size_t)written < sizeof(import_path));
+    CHECK(csv_write_file_crlf(import_path, &output, error, sizeof(error)) == 0);
+    CHECK(check_crlf_file(import_path) == 0);
+    remove(import_path);
     csv_table_free(&output);
     csv_table_init(&output);
 

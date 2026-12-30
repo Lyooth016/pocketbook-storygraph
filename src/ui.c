@@ -1565,7 +1565,7 @@ static void export_csv(const char *directory)
     snprintf(backup_path, sizeof(backup_path), "%s/pocketbook-library-backup.csv", directory);
     csv_table_init(&table);
     if (storygraph_export_import(&library, &table, error, sizeof(error)) != 0 ||
-        csv_write_file(import_path, &table, error, sizeof(error)) != 0) {
+        csv_write_file_crlf(import_path, &table, error, sizeof(error)) != 0) {
         show_error(error);
         failed = 1;
     }

@@ -255,6 +255,10 @@ static int split_authors(const char *authors, char **first, char **additional)
         *first = duplicate_range(authors, (size_t)(comma - authors));
         *additional = duplicate_range(comma + 1, strlen(comma + 1));
     }
+    if (*first != NULL && is_blank(*first)) {
+        free(*first);
+        *first = duplicate_string("Unknown");
+    }
     if (*first == NULL || *additional == NULL) {
         free(*first);
         free(*additional);
@@ -344,8 +348,10 @@ static int owned_copy(const Book *book)
 int storygraph_export_import(const Library *library, CsvTable *table, char *error, size_t error_size)
 {
     static const char *const headers[] = {
+        "Book Id",
         "Title",
         "Author",
+        "Author l-f",
         "Additional Authors",
         "ISBN",
         "ISBN13",
@@ -383,7 +389,7 @@ int storygraph_export_import(const Library *library, CsvTable *table, char *erro
         const char *shelf = book_status_shelf(book);
         char date_read[32];
         char date_added[32];
-        const char *cells[22];
+        const char *cells[24];
 
         if (split_authors(book_get(book, BOOK_AUTHORS), &first_author, &additional_authors) != 0) {
             goto memory_error;
@@ -412,29 +418,31 @@ int storygraph_export_import(const Library *library, CsvTable *table, char *erro
         }
         format_date(book_get(book, BOOK_DATE_ADDED), 1, date_added);
 
-        cells[0] = book_get(book, BOOK_TITLE);
-        cells[1] = first_author;
-        cells[2] = additional_authors;
-        cells[3] = isbn10;
-        cells[4] = isbn13;
-        cells[5] = rating;
-        cells[6] = "";
-        cells[7] = "";
-        cells[8] = book_get(book, BOOK_FORMAT);
+        cells[0] = "";
+        cells[1] = book_get(book, BOOK_TITLE);
+        cells[2] = first_author;
+        cells[3] = "";
+        cells[4] = additional_authors;
+        cells[5] = isbn10;
+        cells[6] = isbn13;
+        cells[7] = rating;
+        cells[8] = "";
         cells[9] = "";
-        cells[10] = "";
+        cells[10] = book_get(book, BOOK_FORMAT);
         cells[11] = "";
-        cells[12] = date_read;
-        cells[13] = date_added;
-        cells[14] = book_get(book, BOOK_TAGS);
-        cells[15] = "";
-        cells[16] = shelf;
-        cells[17] = book_get(book, BOOK_REVIEW);
-        cells[18] = "";
-        cells[19] = "";
-        cells[20] = read_count;
-        cells[21] = owned_copy(book) ? "1" : "0";
-        if (csv_table_append(table, cells, 22) != 0) {
+        cells[12] = "";
+        cells[13] = "";
+        cells[14] = date_read;
+        cells[15] = date_added;
+        cells[16] = book_get(book, BOOK_TAGS);
+        cells[17] = "";
+        cells[18] = shelf;
+        cells[19] = book_get(book, BOOK_REVIEW);
+        cells[20] = "";
+        cells[21] = "";
+        cells[22] = read_count;
+        cells[23] = owned_copy(book) ? "1" : "0";
+        if (csv_table_append(table, cells, 24) != 0) {
             free(first_author);
             free(additional_authors);
             free(isbn);
