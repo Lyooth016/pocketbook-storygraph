@@ -1,0 +1,7 @@
+/build*/
+/sdk/
+*.app
+!dist/pocketbook-storygraph.app
+*.tmp
+/*.csv
+.DS_Store
