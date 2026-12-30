@@ -29,6 +29,12 @@ typedef enum {
     BOOK_OWNED,
     BOOK_LOCAL_PROGRESS,
     BOOK_LOCAL_MODIFIED,
+    BOOK_PB_BOOK_ID,
+    BOOK_PB_FILE_ID,
+    BOOK_PB_PATH,
+    BOOK_PB_FAST_HASH,
+    BOOK_PB_POSITION_TS,
+    BOOK_PB_COMPLETED,
     BOOK_FIELD_COUNT
 } BookField;
 
@@ -60,6 +66,7 @@ int book_cycle_rating(Book *book);
 void library_init(Library *library);
 void library_free(Library *library);
 int library_add(Library *library, const Book *book);
+int library_clone(Library *destination, const Library *source);
 int library_find(const Library *library, const Book *book, size_t *index);
 
 #endif

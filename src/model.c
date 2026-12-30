@@ -32,7 +32,13 @@ static const char *const field_headers[BOOK_FIELD_COUNT] = {
     "Tags",
     "Owned?",
     "Local Progress",
-    "Local Modified"
+    "Local Modified",
+    "PocketBook Book ID",
+    "PocketBook File ID",
+    "PocketBook Path",
+    "PocketBook Fast Hash",
+    "PocketBook Position Timestamp",
+    "PocketBook Completed"
 };
 
 static char *duplicate_string(const char *value)
@@ -310,6 +316,19 @@ int library_add(Library *library, const Book *book)
         return -1;
     }
     library->books[library->count++] = copy;
+    return 0;
+}
+
+int library_clone(Library *destination, const Library *source)
+{
+    size_t index;
+    library_init(destination);
+    for (index = 0; index < source->count; ++index) {
+        if (library_add(destination, &source->books[index]) != 0) {
+            library_free(destination);
+            return -1;
+        }
+    }
     return 0;
 }
 

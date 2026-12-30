@@ -190,6 +190,22 @@ int storygraph_import(Library *library, const CsvTable *table, StorygraphImportR
         }
         if (library_find(library, &imported, &existing_index)) {
             Book *existing = &library->books[existing_index];
+            static const BookField pocketbook_fields[] = {
+                BOOK_PB_BOOK_ID,
+                BOOK_PB_FILE_ID,
+                BOOK_PB_PATH,
+                BOOK_PB_FAST_HASH,
+                BOOK_PB_POSITION_TS,
+                BOOK_PB_COMPLETED
+            };
+            size_t pocketbook_index;
+            for (pocketbook_index = 0;
+                 pocketbook_index < sizeof(pocketbook_fields) / sizeof(pocketbook_fields[0]);
+                 ++pocketbook_index) {
+                if (preserve_field(&imported, existing, pocketbook_fields[pocketbook_index]) != 0) {
+                    goto memory_error;
+                }
+            }
             if (book_is_modified(existing)) {
                 static const BookField preserved[] = {
                     BOOK_READ_STATUS,
