@@ -34,6 +34,7 @@
 #define UI_REVIEW_TOOLBAR_HEIGHT 280
 #define UI_REVIEW_ROW_HEIGHT 64
 #define UI_REVIEW_MAX 8191
+#define UI_REVIEW_LINE_MAX 511
 #define UI_SCROLL_THRESHOLD 24
 
 typedef struct {
@@ -66,6 +67,11 @@ typedef enum {
     ADD_AUTHOR
 } AddStage;
 
+typedef enum {
+    RATING_WHOLE,
+    RATING_FRACTION
+} RatingMenuMode;
+
 static Library library;
 static LibraryView view;
 static ViewSortMode sort_mode;
@@ -91,6 +97,8 @@ static char keyboard_buffer[512];
 static char new_title[UI_NAME_MAX];
 static char search_query[UI_NAME_MAX];
 static imenu sort_menu[VIEW_SORT_COUNT + 1];
+static imenu rating_menu[7];
+static RatingMenuMode rating_menu_mode;
 static AddStage add_stage;
 static PocketBookLibrary pocketbook_library;
 static PocketBookSyncPlan sync_plan;
@@ -104,7 +112,8 @@ static size_t review_line_capacity;
 static size_t review_selected;
 static size_t review_top;
 static int review_new_line;
-static char review_keyboard_buffer[UI_REVIEW_MAX + 1];
+static char review_keyboard_buffer[UI_REVIEW_LINE_MAX + 1];
+static char review_text_buffer[UI_REVIEW_MAX + 1];
 static int pointer_active;
 static int pointer_dragged;
 static int pointer_start_x;
@@ -215,6 +224,18 @@ static UiRect detail_button_rect(int index)
 static UiRect review_button_rect(int index)
 {
     return grid_button_rect(index, UI_REVIEW_BUTTON_COUNT);
+}
+
+static UiRect detail_review_rect(void)
+{
+    int width = ScreenWidth();
+    int margin = width / 16;
+    UiRect rect;
+    rect.x = margin;
+    rect.y = 464;
+    rect.w = width - 2 * margin;
+    rect.h = 210;
+    return rect;
 }
 
 static void draw_button(UiRect rect, const char *label)
@@ -347,7 +368,7 @@ static void draw_detail(void)
     int bar_width = width - 2 * margin;
     const Book *book;
     const char *review;
-    static const char *const labels[] = {"-5%", "+5%", "Status", "-0.25", "+0.25", "Review", "Back"};
+    static const char *const labels[] = {"-5%", "+5%", "Status", "Stars", "Fraction", "Review", "Back"};
     int index;
 
     if (selected_book >= library.count) {
@@ -950,7 +971,7 @@ static void draw_review(void)
                  ALIGN_LEFT | VALIGN_MIDDLE | ALIGN_FIT);
     SetFont(small_font, DGRAY);
     DrawTextRect(margin, 64, width - 2 * margin, 44,
-                 "Tap a line to edit it. Add line creates a paragraph or blank line.",
+                 "Tap a line to edit it. Tap empty space or Add line to append a paragraph.",
                  ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
     if (review_line_count > 0) {
         size_t end = review_top + (size_t)visible;
@@ -967,7 +988,7 @@ static void draw_review(void)
     if (review_line_count == 0) {
         SetFont(body_font, DGRAY);
         DrawTextRect(margin, UI_REVIEW_HEADER_HEIGHT + 30, width - 2 * margin, 100,
-                     "No review text yet. Tap Add line to begin.",
+                     "No review text yet. Tap here or Add line to begin.",
                      ALIGN_LEFT | VALIGN_TOP | ALIGN_FIT);
     } else {
         for (row = 0; row < visible && review_top + (size_t)row < review_line_count; ++row) {
@@ -1036,7 +1057,7 @@ static void review_keyboard_done(char *text)
     }
     review_new_line = 0;
     if (result > 0) {
-        show_error("Review is limited to 8191 characters");
+        show_error("Review is limited to 8191 UTF-8 bytes");
     } else if (result < 0) {
         show_error("Out of memory while editing the review");
     }
@@ -1051,18 +1072,23 @@ static void start_review_line(int new_line)
     if (new_line) {
         review_keyboard_buffer[0] = '\0';
     } else {
+        if (strlen(review_lines[review_selected]) > UI_REVIEW_LINE_MAX) {
+            show_error("Review line is too long to edit (511-byte limit)");
+            return;
+        }
         snprintf(review_keyboard_buffer, sizeof(review_keyboard_buffer), "%s", review_lines[review_selected]);
     }
     review_new_line = new_line;
     OpenKeyboard(new_line ? "New review line" : "Edit review line",
-                 review_keyboard_buffer, sizeof(review_keyboard_buffer) - 1,
-                 KBD_NORMAL | KBD_NOSELECT, review_keyboard_done);
+                 review_keyboard_buffer, UI_REVIEW_LINE_MAX,
+                 KBD_NORMAL, review_keyboard_done);
 }
 
 static void delete_review_line(void)
 {
     size_t index;
     if (review_selected >= review_line_count) {
+        show_message(ICON_INFORMATION, "No review line", "Tap Add line to create one first.");
         return;
     }
     free(review_lines[review_selected]);
@@ -1084,12 +1110,12 @@ static void save_review(void)
         cancel_review();
         return;
     }
-    if (review_join(review_keyboard_buffer, sizeof(review_keyboard_buffer)) != 0) {
+    if (review_join(review_text_buffer, sizeof(review_text_buffer)) != 0) {
         show_error("Review is too long to save");
         return;
     }
     book = &library.books[selected_book];
-    if (book_set(book, BOOK_REVIEW, review_keyboard_buffer) != 0 ||
+    if (book_set(book, BOOK_REVIEW, review_text_buffer) != 0 ||
         book_set(book, BOOK_LOCAL_MODIFIED, "1") != 0) {
         show_error("Out of memory while saving the review");
         return;
@@ -1118,7 +1144,7 @@ static void start_review(void)
     review_editor_free();
     result = review_editor_load(book_get(&library.books[selected_book], BOOK_REVIEW));
     if (result > 0) {
-        show_error("Review is too long to edit (8191 character limit)");
+        show_error("Review is too long to edit (8191-byte limit)");
         return;
     }
     if (result < 0) {
@@ -1139,7 +1165,11 @@ static void review_pointer(int x, int y)
     for (index = 0; index < UI_REVIEW_BUTTON_COUNT; ++index) {
         if (inside(review_button_rect(index), x, y)) {
             if (index == 0) {
-                start_review_line(0);
+                if (review_line_count == 0) {
+                    show_message(ICON_INFORMATION, "No review line", "Tap Add line to create one first.");
+                } else {
+                    start_review_line(0);
+                }
             } else if (index == 1) {
                 start_review_line(1);
             } else if (index == 2) {
@@ -1163,7 +1193,64 @@ static void review_pointer(int x, int y)
     if (position < review_line_count) {
         review_selected = position;
         start_review_line(0);
+    } else {
+        start_review_line(1);
     }
+}
+
+static void rating_menu_selected(int index)
+{
+    Book *book;
+    int current;
+    int next;
+    if (selected_book >= library.count) {
+        return;
+    }
+    current = (int)(book_rating(&library.books[selected_book]) * 4 + 0.5);
+    if (rating_menu_mode == RATING_WHOLE) {
+        if (index < 0 || index > 5) {
+            return;
+        }
+        next = index * 4 + current % 4;
+    } else {
+        if (index < 0 || index > 3) {
+            return;
+        }
+        next = (current / 4) * 4 + index;
+    }
+    book = &library.books[selected_book];
+    if (book_set_rating_quarters(book, next) != 0) {
+        show_error("Out of memory while updating the rating");
+        return;
+    }
+    if (save_library() == 0) {
+        draw_detail();
+    }
+}
+
+static void start_rating_menu(int fraction)
+{
+    static const char *const whole_labels[] = {"0", "1", "2", "3", "4", "5"};
+    static const char *const fraction_labels[] = {"0", ".25", ".5", ".75"};
+    const char *const *labels = fraction ? fraction_labels : whole_labels;
+    int count = fraction ? 4 : 6;
+    int current;
+    int selected;
+    int index;
+    if (selected_book >= library.count) {
+        return;
+    }
+    current = (int)(book_rating(&library.books[selected_book]) * 4 + 0.5);
+    selected = fraction ? current % 4 : current / 4;
+    rating_menu_mode = fraction ? RATING_FRACTION : RATING_WHOLE;
+    memset(rating_menu, 0, sizeof(rating_menu));
+    for (index = 0; index < count; ++index) {
+        rating_menu[index].type = ITEM_ACTIVE;
+        rating_menu[index].index = (short)index;
+        rating_menu[index].text = (char *)labels[index];
+        rating_menu[index].submenu = NULL;
+    }
+    OpenMenu(rating_menu, selected, 0, 0, rating_menu_selected);
 }
 
 static void update_selected(int operation)
@@ -1171,6 +1258,10 @@ static void update_selected(int operation)
     Book *book;
     int result;
     if (selected_book >= library.count) {
+        return;
+    }
+    if (operation == 3 || operation == 4) {
+        start_rating_menu(operation == 4);
         return;
     }
     if (operation == 5) {
@@ -1184,10 +1275,6 @@ static void update_selected(int operation)
         result = book_set_progress(book, book_progress(book) + 5);
     } else if (operation == 2) {
         result = book_cycle_status(book);
-    } else if (operation == 3) {
-        result = book_adjust_rating(book, -1);
-    } else if (operation == 4) {
-        result = book_adjust_rating(book, 1);
     } else {
         return;
     }
@@ -1621,6 +1708,9 @@ static void detail_pointer(int x, int y)
             }
             return;
         }
+    }
+    if (inside(detail_review_rect(), x, y)) {
+        start_review();
     }
 }
 

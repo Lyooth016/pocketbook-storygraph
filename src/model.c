@@ -283,19 +283,17 @@ int book_cycle_rating(Book *book)
     return book_set(book, BOOK_LOCAL_MODIFIED, "1");
 }
 
-int book_adjust_rating(Book *book, int quarter_steps)
+int book_set_rating_quarters(Book *book, int quarter_steps)
 {
-    int current = (int)(book_rating(book) * 4 + 0.5);
-    int next = current + quarter_steps;
     char value[12];
     char *end;
-    if (next < 0) {
-        next = 0;
+    if (quarter_steps < 0) {
+        quarter_steps = 0;
     }
-    if (next > 20) {
-        next = 20;
+    if (quarter_steps > 20) {
+        quarter_steps = 20;
     }
-    snprintf(value, sizeof(value), "%d.%02d", next / 4, (next % 4) * 25);
+    snprintf(value, sizeof(value), "%d.%02d", quarter_steps / 4, (quarter_steps % 4) * 25);
     end = value + strlen(value) - 1;
     while (end > value && *end == '0') {
         *end-- = '\0';
@@ -307,6 +305,12 @@ int book_adjust_rating(Book *book, int quarter_steps)
         return -1;
     }
     return book_set(book, BOOK_LOCAL_MODIFIED, "1");
+}
+
+int book_adjust_rating(Book *book, int quarter_steps)
+{
+    int current = (int)(book_rating(book) * 4 + 0.5);
+    return book_set_rating_quarters(book, current + quarter_steps);
 }
 
 void library_init(Library *library)

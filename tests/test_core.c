@@ -203,6 +203,12 @@ static int test_status_and_rating(void)
     CHECK(book_set(&book, BOOK_STAR_RATING, "0.25") == 0);
     CHECK(book_adjust_rating(&book, -1) == 0);
     CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "0") == 0);
+    CHECK(book_set_rating_quarters(&book, 17) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "4.25") == 0);
+    CHECK(book_set_rating_quarters(&book, 21) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "5") == 0);
+    CHECK(book_set_rating_quarters(&book, -1) == 0);
+    CHECK(strcmp(book_get(&book, BOOK_STAR_RATING), "0") == 0);
     CHECK(book_is_modified(&book));
     book_free(&book);
     return 0;
