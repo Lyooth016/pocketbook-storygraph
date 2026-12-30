@@ -1,1 +1,148 @@
-# pocketbook-storygraph
+# PocketBook StoryGraph
+
+A native C/InkView reading tracker for PocketBook, designed for the **PocketBook Era Lite (U710)**. It does not use KOReader, requires no jailbreak, stores no StoryGraph credentials, and makes no network requests.
+
+## Current status
+
+- Host CSV/library tests pass, including AddressSanitizer and UndefinedBehaviorSanitizer runs.
+- The UI compiles against the public InkView headers.
+- A 32-bit ARM soft-float EABI executable links successfully against the public PocketBook B288 SDK's `libinkview.so`; its only versioned glibc reference is `GLIBC_2.4`.
+- **Exact U710 firmware 6.11.2124 linking and on-device behavior are not yet verified.** Treat the generated binary as a test build until the checklist below passes on your Era Lite.
+
+## Features
+
+- Import a StoryGraph library CSV export.
+- Match existing books by ISBN/UID, then by normalized title and author.
+- Preserve newer on-device status, progress, rating, and reading dates when re-importing.
+- Track status, percentage progress, and whole-star ratings locally.
+- Add books manually by title and author.
+- Export a Goodreads-format CSV for StoryGraph's official bulk-import page.
+- Export a separate full backup containing local percentage progress.
+- Use touch controls or PocketBook hardware keys.
+
+## StoryGraph workflow
+
+StoryGraph does not currently provide a public API; its [API roadmap item](https://roadmap.thestorygraph.com/features/posts/an-api) remains a long-term item. This version therefore uses files rather than live synchronization.
+
+### 1. Import from StoryGraph
+
+1. Request a library export from StoryGraph's **Manage Account** area and download the CSV from the email StoryGraph sends.
+2. Copy that CSV to the Era Lite's internal storage or an SD card.
+3. Open **PocketBook StoryGraph → Import**.
+4. Choose the folder containing the CSV, then choose the file.
+
+The importer requires the StoryGraph `Title`, `Authors`, and `Read Status` headers. Other CSV formats are rejected rather than guessed.
+
+### 2. Track reading
+
+- Tap a book to open its details.
+- Use **-5%** and **+5%** to adjust local progress.
+- Use **Status** to cycle through to-read, currently-reading, read, and did-not-finish.
+- Use **Rating** to cycle from 0 to 5 stars.
+- Hardware keys: Up/Down or Prev/Next navigates; OK opens a book or changes its status; Left/Right or Minus/Plus adjusts progress; Back returns.
+
+Data is saved atomically to:
+
+```text
+/mnt/ext1/system/config/pocketbook-storygraph/library.csv
+```
+
+### 3. Export back to StoryGraph
+
+1. Open **Export** and choose a destination folder.
+2. The app writes two files, replacing earlier files with the same names:
+   - `storygraph-import.csv`: Goodreads-format data for StoryGraph.
+   - `pocketbook-library-backup.csv`: all app fields, including local percentage progress.
+3. Copy `storygraph-import.csv` to a computer.
+4. Review StoryGraph's [bulk-import instructions](https://thestorygraph.freshdesk.com/support/solutions/articles/79000146300-bulk-import-template), then upload the file through its [Goodreads import page](https://app.thestorygraph.com/import-goodreads).
+
+**Important:** StoryGraph's bulk importer accepts Goodreads-format CSV, not live progress. Percentage progress remains in the local backup and is not uploaded. `Date Read` is exported only for books marked read. Review the import preview carefully because bulk imports can create duplicates or change reading data.
+
+Test the round trip with `tests/fixtures/storygraph-export.csv` before using a personal library export. CSV exports contain personal reading data; do not commit them.
+
+## Build
+
+### Host tests
+
+```sh
+./pb test
+```
+
+The tests cover quoted CSV fields, multiline reviews, UTF-8 BOM input, HTML entities, status mapping, ISBN checksums, ASIN/UID rejection, local-progress preservation, backup round trips, and atomic storage.
+
+### InkView header check
+
+```sh
+./pb setup
+./pb syntax
+```
+
+### ARM application
+
+```sh
+./pb setup
+./pb build
+```
+
+The output is:
+
+```text
+build-arm-sdk/pocketbook-storygraph.app
+```
+
+`./pb setup` makes a shallow clone of the public `pocketbook/SDK_6.3.0` repository, branch `6.5`. To use an existing SDK checkout instead:
+
+```sh
+PB_SDK_ROOT=/path/to/SDK-B288 ./pb build
+```
+
+The build uses the SDK's ARM compiler, ARMv7-A/NEON flags, soft-float EABI, and its `libinkview.so`. The SDK has its own license; it is not vendored into this repository.
+
+### Install over USB
+
+Mount the Era Lite, then run:
+
+```sh
+./pb install /run/media/$USER/PocketBook
+```
+
+Replace the mount path with the one shown by your operating system. Eject the device safely and open **Applications → pocketbook-storygraph**.
+
+To uninstall, delete `applications/pocketbook-storygraph.app` from the device. Optionally delete `system/config/pocketbook-storygraph/` to remove local reading data.
+
+## Host CLI
+
+The same CSV engine is available without InkView:
+
+```sh
+cmake -S . -B build-host -DBUILD_TESTING=ON
+cmake --build build-host
+
+CLI=build-host/pocketbook-storygraph-cli
+"$CLI" import /tmp/library.csv tests/fixtures/storygraph-export.csv
+"$CLI" list /tmp/library.csv
+"$CLI" progress /tmp/library.csv 'A & B' 55
+"$CLI" status /tmp/library.csv 'A & B'
+"$CLI" rate /tmp/library.csv 'A & B'
+"$CLI" export /tmp/library.csv /tmp/storygraph-import.csv /tmp/backup.csv
+"$CLI" list /tmp/backup.csv
+"$CLI" add /tmp/library.csv 'New Book' 'New Author' '9780441478125'
+```
+
+## Era Lite verification checklist
+
+1. Back up the device and test with the synthetic fixture first.
+2. Confirm the app launches from **Applications** and the screen is not clipped.
+3. Add a manual book, close the app, reopen it, and confirm it persists.
+4. Import the fixture and verify all three valid rows appear; the blank-title row is skipped.
+5. Change progress, status, and rating; close and reopen to verify persistence.
+6. Import the same fixture again and confirm newer local values are preserved.
+7. Export both CSV files and open the full backup with the host CLI's `list` command to verify local progress survives.
+8. Test touch and hardware Back/Home behavior.
+9. Only then test a copy of a personal StoryGraph export and a StoryGraph import preview.
+
+If the binary does not launch, delete it and use a build linked against the exact staged `U710_6.11.2124` firmware libraries. Do not replace firmware files.
+
+## License
+
+MIT. See `LICENSE`.
